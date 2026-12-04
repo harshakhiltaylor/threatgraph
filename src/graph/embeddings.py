@@ -120,7 +120,10 @@ def embed_nodes(
 
 
 def vector_query(db: GraphDB, index: str, vector, k: int) -> list[tuple[str, float]]:
-    """Top-``k`` ``(uid, cosine score)`` from one of the six vector indexes, best first."""
+    """Top-``k`` ``(uid, raw index score)`` from one of the six vector indexes, best first.
+
+    The score is Neo4j's raw cosine-index score, ``(1 + cos) / 2`` in [0, 1], not cosine;
+    convert with ``2 * s - 1``."""
     if index not in VECTOR_INDEXES:
         raise ValueError(f"unknown vector index: {index!r}")
     v = vector.tolist() if hasattr(vector, "tolist") else list(vector)
