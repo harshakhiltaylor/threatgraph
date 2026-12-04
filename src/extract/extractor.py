@@ -112,10 +112,23 @@ def is_generic_actor(name: str) -> bool:
     return " ".join(words) in GENERIC_ACTOR_TERMS or words[-1] in _GENERIC_LAST_WORDS
 
 
+_SHORT_TERM_CHARS = 3  # "asd", "nis", "cse"...: too ambiguous to match inside a longer name
+
+
 def is_defender(name: str) -> bool:
-    """True if ``name`` contains a defender/author organisation or role (``DEFENDER_TERMS``)."""
+    """True if ``name`` names a defender/author organisation or role (``DEFENDER_TERMS``).
+
+    Terms of up to 3 letters must be the whole name (a leading "the" ignored), so "ASD" and
+    "the FBI" match but "ASD Group Alpha" does not; longer terms match as a word sequence
+    anywhere in the name ("the CISA red team", "NCSC-NZ")."""
     words = re.sub(r"[^a-z0-9]+", " ", name.casefold()).split()
+    if words[:1] == ["the"]:
+        words = words[1:]
     for term in DEFENDER_TERMS:
+        if len("".join(term)) <= _SHORT_TERM_CHARS:
+            if tuple(words) == term:
+                return True
+            continue
         n = len(term)
         if any(tuple(words[i : i + n]) == term for i in range(len(words) - n + 1)):
             return True
@@ -143,17 +156,23 @@ def filter_ungrounded(
     insensitive) span of the chunk or exceeds 300 chars; drop relations whose endpoints are not
     entities or are generic actor phrases. A missing EXPLOITS/ATTRIBUTED_TO/ORIGINATES_FROM target
     that occurs in the chunk is repaired by adding a typed entity. Generic ThreatActor entities
-    are removed. Defender/author organisations (``is_defender``) are removed as ThreatActor or
-    Campaign entities, relation endpoints and behaviour actors."""
+    are removed. Defender/author organisations (``is_defender``) typed ThreatActor or Campaign
+    are removed with their relations and behaviours; a behaviour actor that is not an entity
+    is checked by name, and a defender is never repaired into a ThreatActor target."""
     st = stats if stats is not None else ExtractionStats()
     text = _norm_text(chunk_text)
     compact = normalize_name(chunk_text)
     entities = []
+    defenders: set[str] = set()  # normalised names of dropped defender actors/campaigns
+    typed: set[str] = set()  # normalised names of every other entity
     for e in ex.entities:
         if e.type in _DEFENDER_TYPES and is_defender(e.name):
             st.dropped_defender += 1
-        elif not (e.type == "ThreatActor" and is_generic_actor(e.name)):
-            entities.append(e)
+            defenders.add(normalize_name(e.name))
+        else:
+            typed.add(normalize_name(e.name))
+            if not (e.type == "ThreatActor" and is_generic_actor(e.name)):
+                entities.append(e)
     names = {n for n in (normalize_name(e.name) for e in entities) if n}
 
     def grounded(evidence: str) -> bool | None:
@@ -169,7 +188,7 @@ def filter_ungrounded(
 
     relations = []
     for r in ex.relations:
-        if is_defender(r.source) or is_defender(r.target):
+        if normalize_name(r.source) in defenders or normalize_name(r.target) in defenders:
             st.dropped_defender += 1
             continue
         if not grounded(r.evidence):
@@ -183,6 +202,9 @@ def filter_ungrounded(
             continue
         if t_key not in names or not t_key:
             etype = _REPAIRABLE_TARGET.get(r.type)
+            if etype in _DEFENDER_TYPES and is_defender(r.target):
+                st.dropped_defender += 1  # never repair a defender into a ThreatActor
+                continue
             if etype and t_key and t_key in compact:
                 entities.append(
                     ExtractedEntity(name=r.target, type=etype, description="")  # type: ignore[arg-type]
@@ -196,7 +218,8 @@ def filter_ungrounded(
 
     behaviors = []
     for b in ex.behaviors:
-        if is_defender(b.actor_or_software):
+        actor = normalize_name(b.actor_or_software)
+        if actor in defenders or (actor not in typed and is_defender(b.actor_or_software)):
             st.dropped_defender += 1
         else:
             behaviors.append(b)

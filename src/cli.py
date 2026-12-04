@@ -153,6 +153,9 @@ def extract(
     ] = False,
 ) -> None:
     """LLM extraction over the corpus (resumable), then write extraction_eval.json."""
+    if fake and redo:
+        console.print("[red]--fake cannot be combined with --redo[/red] (it would replace real data)")
+        raise typer.Exit(1)
     s = get_settings()
     if fake:
         empty = ChunkExtraction(entities=[], relations=[], behaviors=[])

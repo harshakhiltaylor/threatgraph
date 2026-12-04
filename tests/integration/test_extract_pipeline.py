@@ -274,9 +274,48 @@ def test_failed_chunk_document_not_stamped_and_retried(db, tmp_settings, seeded_
 
 def test_consecutive_failures_abort(db, tmp_settings, seeded_corpus):
     fails = {f"{DOC_C}#{i}": LLMFailure("timeout") for i in range(5)}
-    with pytest.raises(ExtractionAborted, match="5 consecutive"):
+    with pytest.raises(ExtractionAborted, match="5 consecutive transport"):
         run(tmp_settings, db, make_llm({A1: GOOD, **fails}))
     assert _stamped(db) == [DOC_A, DOC_B]  # finished documents stay stamped
+
+
+def test_consecutive_content_failures_do_not_abort(db, tmp_settings, seeded_corpus):
+    fails = {f"{DOC_C}#{i}": LLMFailure("invalid_json") for i in range(5)}
+    stats = run(tmp_settings, db, make_llm({A1: GOOD, **fails}))
+    assert stats.failed == 5 and stats.docs == 3
+    assert _stamped(db) == [DOC_A, DOC_B]  # the bad document is left for a retry
+
+
+def test_crash_after_clear_leaves_document_unstamped(db, tmp_settings, seeded_corpus, monkeypatch):
+    from src.extract import pipeline
+
+    run(tmp_settings, db, make_llm())
+    assert _stamped(db) == [DOC_A, DOC_B, DOC_C]
+
+    def boom(*a, **k):
+        raise RuntimeError("neo4j went away")
+
+    monkeypatch.setattr(pipeline, "load_batch", boom)
+    with pytest.raises(RuntimeError, match="went away"):
+        run(tmp_settings, db, make_llm(), doc_uids=[DOC_A])
+    monkeypatch.undo()
+    assert _stamped(db) == [DOC_B, DOC_C]  # cleared, so no longer claims to be done
+    retry = make_llm()
+    stats = run(tmp_settings, db, retry)  # plain resume
+    assert stats.docs == 1 and len(_user_prompts(retry)) == 2
+    assert _stamped(db) == [DOC_A, DOC_B, DOC_C]
+
+
+def test_fake_redo_never_clears_real_data(db, tmp_settings, seeded_corpus):
+    run(tmp_settings, db, make_llm({A1: RICH}))
+    before = snapshot(db)
+    descs = db.run(f"MATCH (d {{uid: '{DOC_A}'}}) RETURN d.llm_descriptions AS e, d.extracted_at AS t")
+    stats = run(tmp_settings, db, make_llm({}), redo=True, mark_done=False)  # extracts nothing
+    assert stats.docs == 3
+    assert snapshot(db) == before
+    assert db.run(
+        f"MATCH (d {{uid: '{DOC_A}'}}) RETURN d.llm_descriptions AS e, d.extracted_at AS t"
+    ) == descs
 
 
 def test_four_failures_with_success_between_do_not_abort(db, tmp_settings, seeded_corpus):

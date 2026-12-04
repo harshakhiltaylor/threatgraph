@@ -47,8 +47,18 @@ SKIP_HEADINGS = re.compile(
     re.IGNORECASE,
 )
 PROGRESS_EVERY = 10
-# Abort after this many failed chunks in a row (Ollama down, OOM...) instead of stamping junk.
+# Abort after this many transport failures in a row (Ollama down, OOM...). Content failures
+# (invalid_json, HTTP 4xx such as a context overflow) fail only their chunk.
 MAX_CONSECUTIVE_FAILURES = 5
+_CLIENT_ERROR = re.compile(r"^HTTP 4\d\d\b")
+
+
+def is_transport_failure(f: LLMFailure) -> bool:
+    """True for failures that say the server is unreachable or broken, not the input bad:
+    ``timeout`` (also connection errors), and ``http_error`` except HTTP 4xx replies."""
+    if f.reason == "timeout":
+        return True
+    return f.reason == "http_error" and not _CLIENT_ERROR.match(f.detail or "")
 EVAL_FILE = "extraction_eval.json"
 NEW_NODE_EMBED_LABELS = ["ThreatActor", "Software"]
 VARIANTS = ("combined", "regex_only", "llm_only")
@@ -169,6 +179,9 @@ _SUPPORT = (
     "+ CASE WHEN 'llm' IN r.sources THEN size(coalesce(r.evidence, [])) ELSE 0 END"
 )
 _CLEAR_EDGES_Q = f"""
+OPTIONAL MATCH (d:Document {{uid: $doc}})
+SET d.extracted_at = null
+WITH count(*) AS _
 MATCH (a)-[r]->(b)
 WHERE 'llm' IN r.sources AND any(c IN coalesce(r.evidence, []) WHERE c IN $chunks)
 WITH a, r, b, [c IN r.evidence WHERE NOT c IN $chunks] AS ev
@@ -241,9 +254,12 @@ def clear_document_llm(db: GraphDB, doc_uid: str, chunk_uids: list[str]) -> set[
     recomputed); llm-only edges left without evidence are deleted, and an edge that also has
     other sources loses ``llm`` and its llm props. Descriptions the document added (recorded
     in ``Document.llm_descriptions``) are removed unless another document recorded the same
-    one. Returns the extracted nodes that were endpoints, to be checked for orphans after
-    the rewrite."""
-    cands = {(r["label"], r["uid"]) for r in db.run(_CLEAR_EDGES_Q, chunks=chunk_uids)}
+    one. The document is unstamped in the same query as the edge clear, so a crash before
+    the rewrite is stamped leaves it to be retried by a plain resume. Returns the extracted
+    nodes that were endpoints, to be checked for orphans after the rewrite."""
+    cands = {
+        (r["label"], r["uid"]) for r in db.run(_CLEAR_EDGES_Q, doc=doc_uid, chunks=chunk_uids)
+    }
     rows = db.run("MATCH (d:Document {uid: $doc}) RETURN d.llm_descriptions AS e", doc=doc_uid)
     prev = (rows[0]["e"] if rows else None) or []
     if prev:
@@ -369,8 +385,9 @@ def run_extraction(
     retry replaces rather than adds. A failed chunk (``LLMFailure``) is counted in
     ``stats.failed`` and the run continues, but its document is not stamped: it gets
     ``extraction_failed_chunks`` instead, so the next plain run retries it.
-    ``MAX_CONSECUTIVE_FAILURES`` failures in a row raise ``ExtractionAborted``.
-    ``mark_done=False`` (smoke runs) leaves ``extracted_at`` untouched.
+    ``MAX_CONSECUTIVE_FAILURES`` transport failures in a row raise ``ExtractionAborted``.
+    ``mark_done=False`` (smoke runs) neither clears earlier LLM data nor touches the
+    document's stamp or contribution records.
     """
     check_embedder_dim(db, embedder)
     st = ExtractionStats()
@@ -444,11 +461,11 @@ def run_extraction(
                 st.failed += 1
                 st.failed_reasons[r.reason] += 1
                 failed.append(c.uid)
-                consecutive += 1
+                consecutive = consecutive + 1 if is_transport_failure(r) else 0
                 log.warning("chunk %s failed: %s", c.uid, r)
                 if consecutive >= MAX_CONSECUTIVE_FAILURES:
                     raise ExtractionAborted(
-                        f"{consecutive} consecutive chunk failures (last {c.uid}: {r}); "
+                        f"{consecutive} consecutive transport failures (last {c.uid}: {r}); "
                         "is Ollama running? Finished documents are stamped; re-run to resume."
                     )
             else:
@@ -488,7 +505,8 @@ def run_extraction(
                 )
             )
         chunk_uids = [c.uid for c in chunks[d["uid"]]]
-        cands = clear_document_llm(db, d["uid"], chunk_uids)
+        # a smoke run (mark_done=False) never removes real data
+        cands = clear_document_llm(db, d["uid"], chunk_uids) if mark_done else set()
         load_batch(db, batch)
         for n in batch.nodes:  # later documents resolve to nodes created here
             if n.props.get("extracted") and n.label in INDEXED_LABELS:
@@ -498,17 +516,18 @@ def run_extraction(
         db.run(_RECOUNT_Q, chunks=chunk_uids)
         _write_describes(db, d["uid"])
         deleted |= delete_orphans(db, cands)
+        if not mark_done:
+            st.docs += 1
+            continue  # leave the document's stamp and contribution records untouched
         db.run(
             "MATCH (d:Document {uid: $uid}) "
             "SET d.llm_techniques = $techs, d.llm_descriptions = $descs, "
             "    d.extraction_failed_chunks = $failed, "
-            "    d.extracted_at = CASE WHEN NOT $mark THEN d.extracted_at "
-            "        WHEN $failed IS NULL THEN $ts ELSE null END",
+            "    d.extracted_at = CASE WHEN $failed IS NULL THEN $ts ELSE null END",
             uid=d["uid"],
             techs=sorted(predicted),
             descs=_desc_entries(batch),
             failed=failed or None,
-            mark=mark_done,
             ts=datetime.now(UTC).isoformat(timespec="seconds"),
         )
         if failed:

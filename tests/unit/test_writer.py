@@ -302,3 +302,24 @@ def test_sector_other_is_seeded_with_a_name():
 
     rows = {n.uid: n for n in reference_nodes().nodes}
     assert rows["sector:other"].props == {"name": "Other"}
+
+
+def test_transport_failures_only():
+    from src.extract.pipeline import is_transport_failure
+    from src.llm import LLMFailure
+
+    assert is_transport_failure(LLMFailure("timeout", "ConnectError: refused"))
+    assert is_transport_failure(LLMFailure("http_error", "HTTP 500: model runner crashed"))
+    assert is_transport_failure(LLMFailure("http_error", "malformed Ollama reply: x"))
+    assert not is_transport_failure(LLMFailure("http_error", "HTTP 400: context length exceeded"))
+    assert not is_transport_failure(LLMFailure("invalid_json", "bad"))
+
+
+def test_cli_refuses_fake_with_redo():
+    from typer.testing import CliRunner
+
+    from src.cli import app
+
+    res = CliRunner().invoke(app, ["extract", "--fake", "--redo"])
+    assert res.exit_code == 1
+    assert "--fake cannot be combined with --redo" in res.output
