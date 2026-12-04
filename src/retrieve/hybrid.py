@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Literal
@@ -13,8 +14,12 @@ if TYPE_CHECKING:
     from src.db import GraphDB
     from src.embed import Embedder
 
+log = logging.getLogger(__name__)
+
 FULLTEXT_INDEXES = frozenset({"entity_names", "chunk_text"})
 _DESC_CAP = 300
+# Deterministic primary-label choice, independent of the order of ``labels(n)``.
+_LABEL_PRIORITY = tuple(sorted(LABELS))
 _SPECIAL = set('+-!(){}[]^"~*?:\\/')
 _BOOL = re.compile(r"\b(AND|OR|NOT)\b")
 
@@ -53,7 +58,13 @@ def escape_lucene(q: str) -> str:
 
 
 def _row_hit(row: dict, score: float, source: str, label: str | None = None) -> Hit:
-    label = label or next((x for x in row["labels"] if x in LABELS), "")
+    if not label:
+        have = set(row["labels"])
+        label = next((x for x in _LABEL_PRIORITY if x in have), "")
+        if not label:
+            log.warning(
+                "node %s has no whitelisted label: %s", row["uid"], row["labels"]
+            )
     if label == "Chunk" or row.get("text") is not None:
         text = row.get("text") or ""
     else:
@@ -67,7 +78,7 @@ def fulltext_search(
     """BM25 hits from a full-text index, best first. Blank queries return ``[]`` unqueried."""
     if index not in FULLTEXT_INDEXES:
         raise ValueError(f"unknown fulltext index: {index!r}")
-    if not query.strip():
+    if not re.search(r"\w", query):  # blank or punctuation-only: nothing to match
         return []
     q = escape_lucene(query.strip())
     rows = db.run(_FT_Q, index=index, q=q, k=int(k))
@@ -92,6 +103,8 @@ def _vector_hits(db: GraphDB, vec, index: str, k: int) -> list[Hit]:
         r["uid"]: r
         for r in db.run(_HYDRATE_Q.format(label=label), uids=[u for u, _ in pairs])
     }
+    # A uid from the index with no hydrated row (node deleted/relabelled between the two
+    # queries) is dropped rather than returned without text.
     return [
         _row_hit(rows[u], 2 * s - 1, f"vec:{index}", label)
         for u, s in pairs

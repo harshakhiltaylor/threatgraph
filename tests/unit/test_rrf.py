@@ -70,7 +70,7 @@ class _NoDB:
         raise AssertionError("db must not be called")
 
 
-@pytest.mark.parametrize("q", ["", "   ", "\n\t"])
+@pytest.mark.parametrize("q", ["", "   ", "\n\t", "---", "(*)", "&& ||"])
 def test_fulltext_empty_query_no_db_call(q):
     assert fulltext_search(_NoDB(), q, "chunk_text") == []
 
