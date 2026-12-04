@@ -1,7 +1,8 @@
 import logging
 import re
 import unicodedata
-from dataclasses import dataclass, fields
+from collections import Counter
+from dataclasses import dataclass, field, fields
 
 from src.config import Settings
 from src.corpus.chunk import Chunk
@@ -44,15 +45,42 @@ _UNICODE_MAP = str.maketrans(
 
 @dataclass
 class ExtractionStats:
+    # extractor filter (per chunk)
     dropped_ungrounded: int = 0
     dropped_long: int = 0
     dropped_endpoint: int = 0
     dropped_generic: int = 0
     repaired_endpoint: int = 0
     glean_failed: int = 0
+    # writer (per relation / behaviour / entity)
+    invalid_pairs: int = 0
+    dropped_unresolved: int = 0
+    dropped_generic_behavior: int = 0
+    skipped_technique_named_tool: int = 0
+    # pipeline
+    docs: int = 0
+    chunks_total: int = 0
+    chunks_ok: int = 0
+    failed: int = 0
+    failed_reasons: Counter[str] = field(default_factory=Counter)
+    skipped_boilerplate: int = 0
+    behaviors: int = 0
+    link_calls: int = 0
+    extract_seconds: float = 0.0
+    link_seconds: float = 0.0
+    seconds: float = 0.0
+
+    def as_dict(self) -> dict:
+        return {
+            f.name: dict(v) if isinstance(v := getattr(self, f.name), Counter) else v
+            for f in fields(self)
+        }
 
     def summary(self) -> str:
-        return " ".join(f"{f.name}={getattr(self, f.name)}" for f in fields(self))
+        parts = []
+        for k, v in self.as_dict().items():
+            parts.append(f"{k}={v:.1f}" if isinstance(v, float) else f"{k}={v}")
+        return " ".join(parts)
 
 
 def _norm_text(s: str) -> str:
@@ -184,5 +212,5 @@ def extract_chunks(
         uid: filter_ungrounded(r, by_uid[uid][0].text, st) if isinstance(r, ChunkExtraction) else r
         for uid, r in results.items()
     }
-    log.info("extraction stats: %s", st.summary())
+    log.debug("extraction stats: %s", st.summary())
     return out
