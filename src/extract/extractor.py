@@ -1,17 +1,70 @@
+import logging
 import re
+import unicodedata
+from dataclasses import dataclass, fields
 
 from src.config import Settings
 from src.corpus.chunk import Chunk
-from src.extract.models import ChunkExtraction
+from src.extract.models import ChunkExtraction, ExtractedEntity
 from src.extract.prompts import EXTRACT_SYSTEM, GLEAN_USER_TEMPLATE, build_user_prompt
 from src.ingest.aliases import normalize_name
 from src.llm import LLM, LLMFailure, LLMItem
 
+log = logging.getLogger(__name__)
+
 MAX_EVIDENCE_CHARS = 300
+
+# Generic references that must never become an endpoint or a ThreatActor entity.
+GENERIC_ACTOR_TERMS = frozenset(
+    {
+        "actor", "actors", "cyber actors", "threat actors", "threat actor", "malicious actors",
+        "apt actors", "the actors", "the group", "group", "the actor", "hackers", "the hackers",
+        "adversaries", "the adversaries", "attackers", "the attackers", "the threat actors",
+        "malicious cyber actors", "they", "the malware", "the attacker", "the adversary",
+    }
+)
+_GENERIC_LAST_WORDS = frozenset({"actor", "actors", "hackers", "adversaries", "attackers"})
+
+# relation type -> entity type its target must have (only these may be repaired)
+_REPAIRABLE_TARGET = {
+    "EXPLOITS": "Vulnerability",
+    "ATTRIBUTED_TO": "ThreatActor",
+    "ORIGINATES_FROM": "Country",
+}
+
+_UNICODE_MAP = str.maketrans(
+    {
+        "\u2018": "'", "\u2019": "'", "\u201a": "'", "\u201b": "'",
+        "\u201c": '"', "\u201d": '"', "\u201e": '"', "\u201f": '"',
+        "\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2013": "-", "\u2014": "-",
+        "\u2015": "-", "\u2212": "-", "\u00a0": " ", "\u2026": "...",
+    }
+)
+
+
+@dataclass
+class ExtractionStats:
+    dropped_ungrounded: int = 0
+    dropped_long: int = 0
+    dropped_endpoint: int = 0
+    dropped_generic: int = 0
+    repaired_endpoint: int = 0
+    glean_failed: int = 0
+
+    def summary(self) -> str:
+        return " ".join(f"{f.name}={getattr(self, f.name)}" for f in fields(self))
 
 
 def _norm_text(s: str) -> str:
+    s = unicodedata.normalize("NFKC", s).translate(_UNICODE_MAP)
     return re.sub(r"\s+", " ", s).casefold().strip()
+
+
+def is_generic_actor(name: str) -> bool:
+    words = re.sub(r"[^a-z0-9]+", " ", name.casefold()).split()
+    if not words:
+        return False
+    return " ".join(words) in GENERIC_ACTOR_TERMS or words[-1] in _GENERIC_LAST_WORDS
 
 
 def merge_extractions(a: ChunkExtraction, b: ChunkExtraction) -> ChunkExtraction:
@@ -28,27 +81,60 @@ def merge_extractions(a: ChunkExtraction, b: ChunkExtraction) -> ChunkExtraction
     )
 
 
-def filter_ungrounded(ex: ChunkExtraction, chunk_text: str) -> ChunkExtraction:
-    """Drop relations/behaviours whose evidence is not a verbatim (whitespace/case-insensitive)
-    span of the chunk or exceeds 300 chars, and relations whose endpoints are not entities."""
+def filter_ungrounded(
+    ex: ChunkExtraction, chunk_text: str, stats: ExtractionStats | None = None
+) -> ChunkExtraction:
+    """Drop relations/behaviours whose evidence is not a verbatim (whitespace/case/unicode
+    insensitive) span of the chunk or exceeds 300 chars; drop relations whose endpoints are not
+    entities or are generic actor phrases. A missing EXPLOITS/ATTRIBUTED_TO/ORIGINATES_FROM target
+    that occurs in the chunk is repaired by adding a typed entity. Generic ThreatActor entities
+    are removed."""
+    st = stats if stats is not None else ExtractionStats()
     text = _norm_text(chunk_text)
-    names = {normalize_name(e.name) for e in ex.entities}
+    compact = normalize_name(chunk_text)
+    entities = [
+        e for e in ex.entities if not (e.type == "ThreatActor" and is_generic_actor(e.name))
+    ]
+    names = {n for n in (normalize_name(e.name) for e in entities) if n}
 
-    def grounded(evidence: str) -> bool:
+    def grounded(evidence: str) -> bool | None:
+        """True ok; False ungrounded; None too long."""
         if len(evidence) > MAX_EVIDENCE_CHARS:
-            return False
+            st.dropped_long += 1
+            return None
         n = _norm_text(evidence)
-        return bool(n) and n in text
+        if n and n in text:
+            return True
+        st.dropped_ungrounded += 1
+        return False
+
+    relations = []
+    for r in ex.relations:
+        if not grounded(r.evidence):
+            continue
+        if is_generic_actor(r.source) or is_generic_actor(r.target):
+            st.dropped_generic += 1
+            continue
+        s_key, t_key = normalize_name(r.source), normalize_name(r.target)
+        if s_key not in names or not s_key:
+            st.dropped_endpoint += 1
+            continue
+        if t_key not in names or not t_key:
+            etype = _REPAIRABLE_TARGET.get(r.type)
+            if etype and t_key and t_key in compact:
+                entities.append(
+                    ExtractedEntity(name=r.target, type=etype, description="")  # type: ignore[arg-type]
+                )
+                names.add(t_key)
+                st.repaired_endpoint += 1
+            else:
+                st.dropped_endpoint += 1
+                continue
+        relations.append(r)
 
     return ChunkExtraction(
-        entities=ex.entities,
-        relations=[
-            r
-            for r in ex.relations
-            if grounded(r.evidence)
-            and normalize_name(r.source) in names
-            and normalize_name(r.target) in names
-        ],
+        entities=entities,
+        relations=relations,
         behaviors=[b for b in ex.behaviors if grounded(b.evidence)],
     )
 
@@ -59,7 +145,9 @@ def extract_chunks(
     settings: Settings,
     *,
     gleaning_passes: int | None = None,
+    stats: ExtractionStats | None = None,
 ) -> dict[str, ChunkExtraction | LLMFailure]:
+    st = stats if stats is not None else ExtractionStats()
     passes = settings.gleaning_passes if gleaning_passes is None else gleaning_passes
     by_uid = {c.uid: (c, title) for c, title in chunks}
     prompts = {uid: build_user_prompt(c, title) for uid, (c, title) in by_uid.items()}
@@ -89,8 +177,12 @@ def extract_chunks(
             g = glean.get(uid)
             if isinstance(g, ChunkExtraction):
                 results[uid] = merge_extractions(results[uid], g)
+            else:
+                st.glean_failed += 1
 
-    return {
-        uid: filter_ungrounded(r, by_uid[uid][0].text) if isinstance(r, ChunkExtraction) else r
+    out = {
+        uid: filter_ungrounded(r, by_uid[uid][0].text, st) if isinstance(r, ChunkExtraction) else r
         for uid, r in results.items()
     }
+    log.info("extraction stats: %s", st.summary())
+    return out

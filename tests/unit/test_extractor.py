@@ -1,6 +1,11 @@
 import pytest
 
-from src.extract.extractor import extract_chunks, filter_ungrounded, merge_extractions
+from src.extract.extractor import (
+    ExtractionStats,
+    extract_chunks,
+    filter_ungrounded,
+    merge_extractions,
+)
 from src.extract.models import (
     ChunkExtraction,
     ExtractedBehavior,
@@ -62,10 +67,10 @@ def test_filter_ungrounded():
 
 def test_filter_drops_unknown_endpoint():
     r = ExtractedRelation(
-        source="APT29", type="EXPLOITS", target="CVE-2023-42793",
-        evidence="APT29 exploited CVE-2023-42793", confidence="high",
+        source="APT29", type="USES", target="Mimikatz",
+        evidence="APT29 used Mimikatz", confidence="high",
     )
-    out = filter_ungrounded(_ex([_ent("APT29")], [r]), "APT29 exploited CVE-2023-42793")
+    out = filter_ungrounded(_ex([_ent("APT29")], [r]), "APT29 used Mimikatz")
     assert out.relations == []
 
 
@@ -131,3 +136,92 @@ def test_system_prompt_size_and_rules():
     assert len(EXTRACT_SYSTEM) < 6000
     for w in ("300", "verbatim", "entities", "USES", "ThreatActor"):
         assert w in EXTRACT_SYSTEM
+
+
+def _rel(src, typ, tgt, ev):
+    return ExtractedRelation(source=src, type=typ, target=tgt, evidence=ev, confidence="high")
+
+
+def test_055a_shape_regression():
+    text = (
+        "Cyber actors exploited weaknesses. APT29 used Mimikatz on hosts. "
+        "The actors exploited CVE-2023-42793 in servers."
+    )
+    ents = [_ent("APT29"), _ent("Mimikatz", "Tool"), _ent("cyber actors")]
+    rels = [
+        _rel("cyber actors", "USES", "Mimikatz", "Cyber actors exploited weaknesses"),
+        _rel("APT29", "USES", "Mimikatz", "APT29 used Mimikatz on hosts"),
+        _rel("APT29", "EXPLOITS", "CVE-2023-42793", "exploited CVE-2023-42793 in servers"),
+    ]
+    st = ExtractionStats()
+    out = filter_ungrounded(_ex(ents, rels), text, st)
+    assert [r.target for r in out.relations] == ["Mimikatz", "CVE-2023-42793"]
+    assert out.relations[0].source == "APT29"
+    cve = [e for e in out.entities if e.name == "CVE-2023-42793"]
+    assert cve and cve[0].type == "Vulnerability"
+    assert all(e.name != "cyber actors" for e in out.entities)
+    assert (st.dropped_generic, st.repaired_endpoint) == (1, 1)
+
+
+def test_repair_only_when_in_chunk_and_typed():
+    text = "APT29 exploited CVE-2023-42793 and used Mimikatz."
+    ents = [_ent("APT29")]
+    st = ExtractionStats()
+    out = filter_ungrounded(
+        _ex(
+            ents,
+            [
+                _rel("APT29", "EXPLOITS", "CVE-2020-0001", "APT29 exploited CVE-2023-42793"),
+                _rel("APT29", "USES", "Mimikatz", "used Mimikatz"),
+            ],
+        ),
+        text,
+        st,
+    )
+    assert out.relations == []
+    assert st.dropped_endpoint == 2 and st.repaired_endpoint == 0
+
+
+def test_generic_endpoint_never_repaired():
+    text = "The threat actors attributed the intrusion. APT29 was seen."
+    st = ExtractionStats()
+    r = _rel("APT29", "ATTRIBUTED_TO", "threat actors", "The threat actors attributed")
+    out = filter_ungrounded(_ex([_ent("APT29")], [r]), text, st)
+    assert out.relations == [] and st.dropped_generic == 1 and st.repaired_endpoint == 0
+
+
+def test_unicode_grounding():
+    text = "APT29\u2019s \u201cloader\u201d \u2014 a dropper\u2026 was found."
+    b = ExtractedBehavior(
+        actor_or_software="APT29", behavior="b", evidence="APT29's \"loader\" - a dropper... was"
+    )
+    assert filter_ungrounded(_ex(behaviors=[b]), text).behaviors == [b]
+
+
+def test_empty_normalised_name_not_an_endpoint():
+    r = _rel("---", "USES", "---", "APT29 used it")
+    out = filter_ungrounded(_ex([_ent("---")], [r]), "APT29 used it")
+    assert out.relations == []
+
+
+@pytest.mark.parametrize("n,kept", [(300, True), (301, False)])
+def test_evidence_length_boundary(n, kept):
+    ev = "a" * n
+    st = ExtractionStats()
+    b = ExtractedBehavior(actor_or_software="X", behavior="b", evidence=ev)
+    out = filter_ungrounded(_ex(behaviors=[b]), ev, st)
+    assert (len(out.behaviors) == 1) is kept
+    assert st.dropped_long == (0 if kept else 1)
+
+
+def test_stats_aggregate_and_glean_failed(make_fake_llm, chunk_fixture, settings):
+    bad = _rel("APT29", "USES", "PowerShell", "invented")
+    llm = make_fake_llm([_ex([_ent("APT29")], [bad]), ValueError("boom")])
+    st = ExtractionStats()
+    extract_chunks(llm, [(chunk_fixture, "t")], settings, gleaning_passes=1, stats=st)
+    assert st.glean_failed == 1 and st.dropped_ungrounded == 1
+
+
+def test_prompt_endpoint_rule_and_size():
+    assert "ENDPOINT RULE" in EXTRACT_SYSTEM and "150 characters" in EXTRACT_SYSTEM
+    assert len(EXTRACT_SYSTEM) < 6000
