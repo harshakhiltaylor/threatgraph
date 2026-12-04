@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, Field
 
 from src.graph.reports import est_tokens
-from src.llm import LLM, LLMFailure, LLMItem
+from src.llm import LLM, LLMItem
 
 if TYPE_CHECKING:
     from src.config import Settings
