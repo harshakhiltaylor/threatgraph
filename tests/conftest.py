@@ -60,6 +60,52 @@ def _wipe(database: GraphDB) -> None:
         database.run(f"DROP INDEX `{row['name']}` IF EXISTS")
 
 
+def _cypher_statements(path: Path) -> list[str]:
+    """Statements of a fixture ``.cypher`` file: full-line ``//`` comments dropped, split on
+    ``;`` at line ends."""
+    body = "\n".join(
+        line for line in path.read_text().splitlines() if not line.lstrip().startswith("//")
+    )
+    return [s.strip() for s in body.split(";\n") if s.strip().rstrip(";").strip()]
+
+
+@pytest.fixture
+def small_graph(db):
+    """``tests/fixtures/graph_small.cypher`` loaded on a fresh schema (dim 32) with
+    ``HashEmbedder(32)`` embeddings on every vector label. Shared by Tasks 21, 22, 26+.
+
+    The stale ``tg_ppr`` GDS projection from an earlier test is dropped first."""
+    from types import SimpleNamespace
+
+    from src.embed import HashEmbedder
+    from src.graph.embeddings import embed_nodes
+    from src.retrieve.ppr import drop_projection
+    from src.schema import VECTOR_LABELS, apply_schema
+
+    drop_projection(db)
+    apply_schema(db, 32)
+    for stmt in _cypher_statements(FIXTURES / "graph_small.cypher"):
+        db.run(stmt.rstrip(";"))
+    embed_nodes(db, HashEmbedder(32), list(VECTOR_LABELS))
+    return SimpleNamespace(
+        actor="G0001",  # APT29 / Cozy Bear
+        actor2="G0002",  # FIN7
+        actors=["G0001", "G0002"],
+        cve="CVE-2024-3400",  # KEV, ransomware, EXPLOITS from G0001 (authoritative)
+        cves=["CVE-2024-3400", "CVE-2023-42793", "CVE-2024-0012"],
+        weakness="CWE-77",
+        techniques=["T1190", "T1133", "T1078", "T1059.001", "T1566.001", "T1486"],
+        products=["cpe:paloaltonetworks:pan-os", "cpe:jetbrains:teamcity"],
+        assets=["asset:fw-01", "asset:fw-02", "asset:build-01"],
+        mitigations=["M1026", "M1030", "M1032", "M1038", "M1042", "M1050"],
+        detection_strategies=["DET0001", "DET0002"],
+        analytics=["AN0001", "AN0002"],
+        document="doc:AA24-193A",
+        chunks=["doc:AA24-193A#0", "doc:AA24-193A#1"],
+        community="c:0:1",
+    )
+
+
 def _clean_tg_env(monkeypatch) -> None:
     for k in list(os.environ):
         if k.startswith("TG_"):

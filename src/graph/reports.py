@@ -14,6 +14,7 @@ from src.graph.communities import detect_communities
 from src.graph.embeddings import embed_nodes, embedding_text
 from src.graph.features import set_degree
 from src.llm import FakeLLM, LLMFailure, LLMItem
+from src.retrieve.ppr import drop_projection
 from src.schema import VECTOR_LABELS
 
 if TYPE_CHECKING:
@@ -541,7 +542,8 @@ _ENRICH_EMBED_LABELS = ("ThreatActor", "Software")
 def run_enrich(
     settings: Settings, db: GraphDB, llm: LLM, embedder: Embedder
 ) -> dict[str, int]:
-    """degree -> Leiden communities -> reports -> reported summaries -> embeddings.
+    """degree -> Leiden communities -> reports -> reported summaries -> embeddings, then
+    drop the now-stale ``tg_ppr`` PPR projection.
 
     Nodes whose ``reported_summary`` changed get their embedding removed first. The run
     then always ends with only-missing embedding passes: reported Communities, and
@@ -570,6 +572,7 @@ def run_enrich(
         set(_ENRICH_EMBED_LABELS) | ({c["label"] for c in changed} & set(VECTOR_LABELS))
     )
     out["reembedded"] = embed_nodes(db, embedder, labels, only_missing=True)
+    drop_projection(db)  # the tg_ppr projection predates this run's graph changes
     return out
 
 
