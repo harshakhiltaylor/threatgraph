@@ -56,6 +56,7 @@ SET r.support_count = CASE
     r.confidence = CASE WHEN old.confidence IS NULL OR row.confidence > old.confidence
         THEN row.confidence ELSE old.confidence END,
     r.authoritative = coalesce(old.authoritative, false) OR row.source <> 'llm'
+RETURN collect(DISTINCT elementId(r)) AS written
 """
 
 
@@ -73,6 +74,66 @@ def _validate(batch: GraphBatch) -> None:
 
 def _dedup(xs) -> list:
     return list(dict.fromkeys(xs))
+
+
+def _fold(x):
+    return x.casefold() if isinstance(x, str) else x
+
+
+def _union_ci(old: list, new) -> list:
+    """Append items of ``new`` not already in ``old`` (case-insensitive); first spelling kept."""
+    out = list(old)
+    seen = {_fold(x) for x in out}
+    for x in new or []:
+        if _fold(x) not in seen:
+            seen.add(_fold(x))
+            out.append(x)
+    return out
+
+
+def _empty(v) -> bool:
+    return v is None or (isinstance(v, (str, list, tuple, dict, set)) and len(v) == 0)
+
+
+def normalize_batch(batch: GraphBatch) -> GraphBatch:
+    """Merge duplicate rows so one UNWIND never touches the same node/edge twice.
+
+    Nodes merge per ``(label, uid)``: ``UNION_LIST_PROPS`` are unioned with
+    case-insensitive dedupe (first-seen spelling kept); any other prop takes the
+    first non-empty value. Edges merge per ``(type, src, dst, source)``: evidence
+    is unioned, the max confidence and the first row's props are kept. Row order
+    is first-seen order; input rows are not mutated.
+    """
+    nodes: dict[tuple[str, str], dict] = {}
+    for n in batch.nodes:
+        merged = nodes.setdefault((n.label, n.uid), {})
+        for k, v in n.props.items():
+            if k in UNION_LIST_PROPS:
+                merged[k] = _union_ci(merged.get(k, []), v)
+            elif k not in merged or (_empty(merged[k]) and not _empty(v)):
+                merged[k] = v
+    edges: dict[tuple, EdgeRow] = {}
+    for e in batch.edges:
+        key = (e.type, e.src, e.dst, e.source)
+        prev = edges.get(key)
+        if prev is None:
+            edges[key] = EdgeRow(
+                e.type, e.src, e.dst, e.source, dict(e.props), e.confidence, tuple(_dedup(e.evidence))
+            )
+        else:
+            edges[key] = EdgeRow(
+                e.type,
+                e.src,
+                e.dst,
+                e.source,
+                prev.props,
+                max(prev.confidence, e.confidence),
+                tuple(_dedup((*prev.evidence, *e.evidence))),
+            )
+    return GraphBatch(
+        [NodeRow(label, uid, props) for (label, uid), props in nodes.items()],
+        list(edges.values()),
+    )
 
 
 def _node_row(n: NodeRow) -> dict:
@@ -106,8 +167,29 @@ def _chunks(rows: list, size: int):
         yield rows[i : i + size]
 
 
+def _rounds(rows: list[dict]) -> list[list[dict]]:
+    """Split rows so no round holds two rows for the same (src, dst) relationship.
+
+    Rows from different sources MERGE into one relationship. Within one UNWIND the
+    planner reads ``properties(r)`` for every row before any SET lands, so two such
+    rows in one query would clobber each other's sources and LLM props.
+    """
+    rounds: list[list[dict]] = []
+    seen: dict[tuple[str, str], int] = defaultdict(int)
+    for r in rows:
+        i = seen[(r["src"], r["dst"])]
+        seen[(r["src"], r["dst"])] += 1
+        if i == len(rounds):
+            rounds.append([])
+        rounds[i].append(r)
+    return rounds
+
+
 def load_batch(db: GraphDB, batch: GraphBatch, chunk_size: int = 1000) -> dict[str, int]:
+    """Load ``batch`` (normalised first). Returns node rows per label and edges per
+    type actually written (edges whose endpoint is missing are dropped, not counted)."""
     _validate(batch)
+    batch = normalize_batch(batch)
     nodes: dict[str, list[dict]] = defaultdict(list)
     for n in batch.nodes:
         nodes[n.label].append(_node_row(n))
@@ -123,7 +205,10 @@ def load_batch(db: GraphDB, batch: GraphBatch, chunk_size: int = 1000) -> dict[s
         counts[label] = len(rows)
     for (typ, src, dst), rows in edges.items():
         q = _EDGE_Q.format(type=typ, src=src, dst=dst)
-        for part in _chunks(rows, chunk_size):
-            db.run(q, rows=part)
-        counts[typ] = counts.get(typ, 0) + len(rows)
+        written: set[str] = set()  # distinct relationships: rows from several sources share one
+        for rnd in _rounds(rows):
+            for part in _chunks(rnd, chunk_size):
+                for res in db.run(q, rows=part):
+                    written.update(res["written"])
+        counts[typ] = counts.get(typ, 0) + len(written)
     return counts

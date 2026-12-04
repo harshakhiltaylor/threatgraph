@@ -1,9 +1,28 @@
 import os
+from pathlib import Path
 
 import pytest
 
 from src.config import Settings
 from src.db import GraphDB
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+@pytest.fixture
+def fixture_paths() -> dict[str, Path]:
+    """Offline source files for ``run_ingest``, keyed like ``download.SOURCES`` plus
+    ``cve`` (a directory holding ``cve_<CVE-ID>.json`` records) and ``epss``."""
+    return {
+        "attack": FIXTURES / "attack_mini.json",
+        "misp_actors": FIXTURES / "misp_actors_mini.json",
+        "kev": FIXTURES / "kev_mini.json",
+        "cve": FIXTURES,
+        "cwe": FIXTURES / "cwe_mini.xml",
+        "capec": FIXTURES / "capec_mini.xml",
+        "ctid_kev": FIXTURES / "ctid_kev_mini.json",
+        "epss": FIXTURES / "epss_mini.json",
+    }
 
 
 @pytest.fixture(scope="session")

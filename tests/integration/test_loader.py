@@ -93,6 +93,30 @@ def test_llm_only_edge_not_authoritative_and_underscore_skipped(db):
     assert db.run("MATCH (n {uid:'ta:y'}) RETURN n._tmp AS t")[0]["t"] is None
 
 
+def test_counts_edges_actually_written_and_normalizes(db):
+    apply_schema(db, 32)
+    b = _base()
+    b.nodes.append(NodeRow("ThreatActor", "G0016", {"aliases": ["cozy bear", "The Dukes"]}))
+    b.edges.append(EdgeRow("USES", *USES, "attack", {"procedure": "dup"}))
+    b.edges.append(EdgeRow("USES", ("ThreatActor", "G0016"), ("Technique", "T9999"), "attack"))
+    counts = load_batch(db, b)
+    assert counts == {"ThreatActor": 1, "Technique": 1, "USES": 1}
+    r = db.run("MATCH (n {uid:'G0016'})-[r:USES]->() RETURN n.aliases AS a, r.support_count AS c, r.procedure AS p")
+    assert r == [{"a": ["Cozy Bear", "The Dukes"], "c": 1, "p": "x"}]
+
+
+def test_same_edge_from_two_sources_in_one_batch(db):
+    apply_schema(db, 32)
+    b = _base()
+    b.edges.append(EdgeRow("USES", *USES, "llm", {"procedure": "OVERWRITE", "extra": 1}, 0.7, ("c#0",)))
+    b.edges.append(EdgeRow("USES", *USES, "misp"))
+    assert load_batch(db, b)["USES"] == 1
+    q = "MATCH ()-[r:USES]->() RETURN r.sources AS s, r.support_count AS c, r.procedure AS p, r.extra AS x"
+    assert db.run(q) == [{"s": ["attack", "llm", "misp"], "c": 3, "p": "x", "x": 1}]
+    load_batch(db, b)
+    assert db.run(q) == [{"s": ["attack", "llm", "misp"], "c": 3, "p": "x", "x": 1}]
+
+
 def test_schema_idempotent_and_indexes(db):
     apply_schema(db, 32)
     apply_schema(db, 32)
