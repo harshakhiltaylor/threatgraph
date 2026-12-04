@@ -79,16 +79,18 @@ class LLM(Protocol):
     def text(self, *, system: str, user: str, role: Role, max_tokens: int = 4096) -> str: ...
 
     def map_structured(
-        self, items: list[LLMItem], *, schema: type[T], role: Role
+        self, items: list[LLMItem], *, schema: type[T], role: Role, max_tokens: int = 4096
     ) -> dict[str, "T | LLMFailure"]: ...
 
 
 def _map_structured[M: BaseModel](
-    llm: Any, items: list[LLMItem], schema: type[M], role: Role, workers: int
+    llm: Any, items: list[LLMItem], schema: type[M], role: Role, workers: int, max_tokens: int = 4096
 ) -> dict[str, "M | LLMFailure"]:
     def one(item: LLMItem) -> "M | LLMFailure":
         try:
-            return llm.structured(system=item.system, user=item.user, schema=schema, role=role)
+            return llm.structured(
+                system=item.system, user=item.user, schema=schema, role=role, max_tokens=max_tokens
+            )
         except LLMFailure as e:
             return e
         except Exception as e:  # noqa: BLE001 - never let one item sink the batch
@@ -240,9 +242,9 @@ class OllamaLLM:
         return content
 
     def map_structured(
-        self, items: list[LLMItem], *, schema: type[T], role: Role
+        self, items: list[LLMItem], *, schema: type[T], role: Role, max_tokens: int = 4096
     ) -> dict[str, "T | LLMFailure"]:
-        return _map_structured(self, items, schema, role, self.settings.llm_workers)
+        return _map_structured(self, items, schema, role, self.settings.llm_workers, max_tokens)
 
     def close(self) -> None:
         self._client.close()
@@ -308,6 +310,6 @@ class FakeLLM:
         return self._respond(system, user, None, role)
 
     def map_structured(
-        self, items: list[LLMItem], *, schema: type[T], role: Role
+        self, items: list[LLMItem], *, schema: type[T], role: Role, max_tokens: int = 4096
     ) -> dict[str, "T | LLMFailure"]:
-        return _map_structured(self, items, schema, role, self.workers)
+        return _map_structured(self, items, schema, role, self.workers, max_tokens)

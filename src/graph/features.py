@@ -31,11 +31,16 @@ def similar_actors(db: GraphDB, actor_uid: str, k: int = 5) -> list[tuple[str, f
     rows = db.run_read(
         """
         MATCH (a:ThreatActor {uid: $uid})
-        WITH a, COUNT { (a)-[:USES]->(:Technique) } AS na
+        OPTIONAL MATCH (a)-[:USES]->(ta:Technique)
+        WITH a, count(DISTINCT ta) AS na
         MATCH (a)-[:USES]->(t:Technique)<-[:USES]-(b:ThreatActor)
         WHERE b <> a
         WITH b, na, count(DISTINCT t) AS inter
-        WITH b, inter, na + COUNT { (b)-[:USES]->(:Technique) } - inter AS uni
+        CALL (b) {
+          MATCH (b)-[:USES]->(tb:Technique)
+          RETURN count(DISTINCT tb) AS nb
+        }
+        WITH b, inter, na + nb - inter AS uni
         RETURN b.uid AS uid, toFloat(inter) / uni AS score
         ORDER BY score DESC, uid
         LIMIT $k

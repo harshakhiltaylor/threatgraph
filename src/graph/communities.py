@@ -74,10 +74,10 @@ def detect_communities(
     Returns ``{level: community count}``. Communities of one node (isolated or unconnected
     members) are not materialised. Levels ``>= max_levels`` are dropped.
     """
-    _clear_communities(db)
     labels = [x for x in NODE_LABELS if _exists(db, f"(:`{x}`)")]
     rels = [t for t in REL_TYPES if _exists(db, f"()-[:`{t}`]->()")]
     if not labels or not rels:
+        _clear_communities(db)
         return {}
     _drop_projection(db)  # left over from a crashed run
     try:
@@ -112,12 +112,26 @@ def detect_communities(
             f"RETURN elementId(n) AS eid, n.{_PROP} AS ids"
         )
     finally:
+        _cleanup(db)
+    # Only after a successful Leiden run: a failure above keeps the old communities.
+    _clear_communities(db)
+    return _materialise(db, rows, max_levels)
+
+
+def _cleanup(db: GraphDB) -> None:
+    """Drop the projection and remove ``_leiden``; each step runs and logs its own failure,
+    so neither masks an error already propagating nor skips the other."""
+    try:
         _drop_projection(db)
+    except Exception:
+        log.exception("could not drop GDS projection %s", PROJECTION)
+    try:
         db.run(
             f"MATCH (n:{_SCOPE}) WHERE n.{_PROP} IS NOT NULL "
             f"CALL (n) {{ REMOVE n.{_PROP} }} IN TRANSACTIONS OF 1000 ROWS"
         )
-    return _materialise(db, rows, max_levels)
+    except Exception:
+        log.exception("could not remove %s from community members", _PROP)
 
 
 def _materialise(db: GraphDB, rows: list[dict], max_levels: int) -> dict[int, int]:
@@ -128,9 +142,8 @@ def _materialise(db: GraphDB, rows: list[dict], max_levels: int) -> dict[int, in
         for level, cid in enumerate(ids):
             members[(level, cid)].append(r["eid"])
             if level + 1 < len(ids):
-                parent[(level, cid)] = ids[
-                    level + 1
-                ]  # Leiden levels nest: one parent each
+                # Leiden levels nest: one parent each
+                parent[(level, cid)] = ids[level + 1]
     keep = {k: v for k, v in members.items() if len(v) >= 2}
 
     def uid(level: int, cid: int) -> str:

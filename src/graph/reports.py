@@ -5,13 +5,11 @@ from __future__ import annotations
 import json
 import logging
 import math
-from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, Field, ValidationError
 
-from src.corpus.chunk import approx_tokens
 from src.graph.communities import detect_communities
 from src.graph.embeddings import embed_nodes, embedding_text
 from src.graph.features import set_degree
@@ -34,6 +32,15 @@ _SUMMARY_MAX_DESCS = 30
 _EMBED_BATCH = 64
 _MIN_SIZE = 3
 _MIN_DESCRIPTIONS = 2
+REPORT_MAX_TOKENS = 2048
+SUMMARY_MAX_TOKENS = 1024
+_CTX_MARGIN = 512  # tokens kept free in llm_num_ctx beyond prompt + num_predict
+_MARKER_COST = 8  # reserved per section for "- ... N more omitted"
+_REPORT_WRAP = ("<community_data>\n", "\n</community_data>")
+_SUMMARY_WRAP = ("<reported_descriptions>\n", "\n</reported_descriptions>")
+# Share of the context budget per section; unused share flows to the next section.
+_MEMBER_SHARES = (("MEMBERS:", 0.5), ("EDGES:", 0.4), ("EVIDENCE DOCUMENTS:", 0.1))
+_CHILD_SHARES = (("CHILD COMMUNITIES:", 0.6), ("OTHER MEMBERS:", 0.3), ("EVIDENCE DOCUMENTS:", 0.1))
 
 
 class Finding(BaseModel):
@@ -92,6 +99,26 @@ def _coerce[M: BaseModel](schema: type[M], value: object) -> M | LLMFailure:
         return schema.model_validate(value)
     except ValidationError as e:
         return LLMFailure("invalid_json", str(e)[:300])
+
+
+def est_tokens(text: str) -> int:
+    """Conservative token estimate (3 characters per token) for context budgeting."""
+    return math.ceil(len(text) / 3)
+
+
+def report_budget(settings: Settings, max_context_tokens: int | None = None) -> int:
+    """Tokens available for one community's context: ``llm_num_ctx`` minus the report's
+    ``num_predict``, the system prompt and tag wrapper, and a safety margin. An explicit
+    ``max_context_tokens`` is honoured but capped at that value."""
+    derived = (
+        settings.llm_num_ctx
+        - REPORT_MAX_TOKENS
+        - est_tokens(REPORT_SYSTEM + "".join(_REPORT_WRAP))
+        - _CTX_MARGIN
+    )
+    if derived < 256:
+        raise ValueError(f"llm_num_ctx={settings.llm_num_ctx} leaves no room for report context")
+    return derived if max_context_tokens is None else min(max_context_tokens, derived)
 
 
 def _year(published: object) -> int | None:
@@ -209,32 +236,51 @@ def _doc_line(doc: tuple[str, int | None]) -> str:
     return f"- {_data(d.removeprefix('doc:'))}" + (f" ({year})" if year else "")
 
 
-def _render(
-    header: str, sections: list[tuple[str, list[tuple[str, list[str]]]]], budget: int
-) -> _Rendered:
-    """Fill sections line by line within ``budget`` tokens. Each line carries the ids it makes
-    citable; a section that runs out of room ends with an omission marker."""
+Section = tuple[str, list[tuple[str, list[str]]], float]
+
+
+def _render(header: str, sections: list[Section], budget: int, uid: str) -> _Rendered:
+    """Fit sections into ``budget`` tokens. Each non-empty section gets its share of the
+    budget (shares renormalised over non-empty sections); unused share flows to the next
+    section, and whatever is left at the end extends truncated sections in order. A
+    truncated section ends with "- ... N more omitted" and a warning names the community.
+    Each row carries the ids it makes citable."""
+    secs = [(t, rows, share) for t, rows, share in sections if rows]
+    total_share = sum(share for _, _, share in secs) or 1.0
+    avail = budget - est_tokens(header) - 1
+    costs = [[est_tokens(line) + 1 for line, _ in rows] for _, rows, _ in secs]
+    heads = [est_tokens(t) + 1 + _MARKER_COST for t, _, _ in secs]
+    take = [0] * len(secs)
+    spent = 0
+    carry = 0.0
+    for i, (_, rows, share) in enumerate(secs):
+        alloc = avail * share / total_share + carry
+        room = alloc - heads[i]
+        used = 0
+        while take[i] < len(rows) and used + costs[i][take[i]] <= room:
+            used += costs[i][take[i]]
+            take[i] += 1
+        spent += heads[i] + used
+        carry = alloc - heads[i] - used
+    left = avail - spent
+    for i, (_, rows, _) in enumerate(secs):  # second pass: leftover to truncated sections
+        while take[i] < len(rows) and costs[i][take[i]] <= left:
+            left -= costs[i][take[i]]
+            take[i] += 1
     lines = [header]
     allowed: dict[str, str] = {}
-    used = approx_tokens(header)
-    for title, rows in sections:
-        if not rows:
-            continue
-        head_cost = approx_tokens(title) + 1
-        if used + head_cost > budget:
-            break
+    truncated = []
+    for i, (title, rows, _) in enumerate(secs):
         lines.append(title)
-        used += head_cost
-        for i, (line, ids) in enumerate(rows):
-            cost = approx_tokens(line) + 1
-            if used + cost > budget:
-                lines.append(f"- ... {len(rows) - i} more omitted")
-                used += 6
-                break
+        for line, ids in rows[: take[i]]:
             lines.append(line)
-            used += cost
             for x in ids:
                 allowed.setdefault(x.casefold(), x)
+        if take[i] < len(rows):
+            lines.append(f"- ... {len(rows) - take[i]} more omitted")
+            truncated.append(f"{title.rstrip(':')} {take[i]}/{len(rows)}")
+    if truncated:
+        log.warning("community %s context truncated: %s", uid, ", ".join(truncated))
     return _Rendered("\n".join(lines), allowed)
 
 
@@ -243,10 +289,11 @@ def _context(c: _Ctx, budget: int) -> _Rendered:
     edges = [(_edge_line(e), [e["src"], e["dst"]]) for e in c.edges]
     docs = [(_doc_line(d), []) for d in c.docs]
     head = f"COMMUNITY {c.uid} (level {c.level}, {c.size} members)"
-    full = [("MEMBERS:", members), ("EDGES:", edges), ("EVIDENCE DOCUMENTS:", docs)]
-    rendered = _render(head, full, 10**9)
-    if approx_tokens(rendered.text) <= budget:
-        return rendered
+    rows = dict(zip((t for t, _ in _MEMBER_SHARES), (members, edges, docs)))
+    full = [(t, rows[t], share) for t, share in _MEMBER_SHARES]
+    unbounded = _render(head, full, 10**12, c.uid)
+    if est_tokens(unbounded.text) <= budget:
+        return unbounded
     if c.children:
         covered = {u for ch in c.children for u in ch["members"]}
         kids = [
@@ -258,16 +305,14 @@ def _context(c: _Ctx, budget: int) -> _Rendered:
         ]
         rest = [(f"- {_data(m['uid'])} [{m['label']}] {_data(m['name'])}", [m["uid"]])
                 for m in c.members if m["uid"] not in covered]  # fmt: skip
+        rows = dict(zip((t for t, _ in _CHILD_SHARES), (kids, rest, docs)))
         return _render(
             head + "; summarised by its child communities",
-            [
-                ("CHILD COMMUNITIES:", kids),
-                ("OTHER MEMBERS:", rest),
-                ("EVIDENCE DOCUMENTS:", docs),
-            ],
+            [(t, rows[t], share) for t, share in _CHILD_SHARES],
             budget,
+            c.uid,
         )
-    return _render(head, full, budget)
+    return _render(head, full, budget, c.uid)
 
 
 def _report_row(
@@ -310,13 +355,15 @@ def generate_reports(
     settings: Settings,
     *,
     min_size: int = _MIN_SIZE,
-    max_context_tokens: int = 12000,
+    max_context_tokens: int | None = None,
 ) -> int:
     """Write an LLM report on every Community of ``size >= min_size`` that has none or is
     ``stale``, level by level from the finest, so a parent can use its children's fresh
-    reports when its own member context exceeds ``max_context_tokens``. A failed call leaves
+    reports when its own member context exceeds the budget (``report_budget``: derived from
+    ``llm_num_ctx``; an explicit ``max_context_tokens`` is capped at it). A failed call leaves
     that community as it was (still missing or stale) and is logged; it never raises.
     Returns the number of reports written."""
+    budget = report_budget(settings, max_context_tokens)
     levels = [
         r["level"]
         for r in db.run(
@@ -337,16 +384,14 @@ def generate_reports(
         if not uids:
             continue
         ctxs = _load_level(db, uids)
-        rendered = {u: _context(ctxs[u], max_context_tokens) for u in uids}
+        rendered = {u: _context(ctxs[u], budget) for u in uids}
         items = [
-            LLMItem(
-                u,
-                REPORT_SYSTEM,
-                f"<community_data>\n{rendered[u].text}\n</community_data>",
-            )
+            LLMItem(u, REPORT_SYSTEM, _REPORT_WRAP[0] + rendered[u].text + _REPORT_WRAP[1])
             for u in uids
         ]
-        results = llm.map_structured(items, schema=CommunityReport, role="answer")
+        results = llm.map_structured(
+            items, schema=CommunityReport, role="answer", max_tokens=REPORT_MAX_TOKENS
+        )
         rows = []
         for u in uids:
             res = _coerce(
@@ -398,16 +443,33 @@ def _summarize(
         return 0, []
     items = []
     for r in rows:
-        descs = "\n".join(
-            f"<description>{_data(d)[:_SUMMARY_DESC_CAP]}</description>"
-            for d in r["descs"][:_SUMMARY_MAX_DESCS]
+        head = f"ENTITY: {_data(r['uid'])} [{r['label']}] {_data(r['name'])}\n"
+        room = (
+            settings.llm_num_ctx
+            - SUMMARY_MAX_TOKENS
+            - est_tokens(SUMMARY_SYSTEM + head + "".join(_SUMMARY_WRAP))
+            - _CTX_MARGIN
         )
-        user = (
-            f"ENTITY: {_data(r['uid'])} [{r['label']}] {_data(r['name'])}\n"
-            f"<reported_descriptions>\n{descs}\n</reported_descriptions>"
-        )
+        parts: list[str] = []
+        for d in r["descs"][:_SUMMARY_MAX_DESCS]:
+            part = f"<description>{_data(d)[:_SUMMARY_DESC_CAP]}</description>"
+            cost = est_tokens(part) + 1
+            if cost > room:
+                break
+            parts.append(part)
+            room -= cost
+        if len(parts) < len(r["descs"]):
+            log.warning(
+                "reported summary for %s uses %d of %d descriptions (context budget)",
+                r["uid"],
+                len(parts),
+                len(r["descs"]),
+            )
+        user = head + _SUMMARY_WRAP[0] + "\n".join(parts) + _SUMMARY_WRAP[1]
         items.append(LLMItem(r["eid"], SUMMARY_SYSTEM, user))
-    results = llm.map_structured(items, schema=ReportedSummary, role="answer")
+    results = llm.map_structured(
+        items, schema=ReportedSummary, role="answer", max_tokens=SUMMARY_MAX_TOKENS
+    )
     out = []
     for r in rows:
         res = _coerce(
@@ -473,15 +535,19 @@ def _embed_reported_communities(db: GraphDB, embedder: Embedder) -> int:
         after = rows[-1]["uid"]
 
 
+_ENRICH_EMBED_LABELS = ("ThreatActor", "Software")
+
+
 def run_enrich(
     settings: Settings, db: GraphDB, llm: LLM, embedder: Embedder
 ) -> dict[str, int]:
     """degree -> Leiden communities -> reports -> reported summaries -> embeddings.
 
-    Community embeddings are written for reported communities. Nodes whose
-    ``reported_summary`` changed get their embedding removed and are re-embedded with
-    ``embed_nodes(only_missing=True)`` (which also fills any other missing embedding of
-    those labels)."""
+    Nodes whose ``reported_summary`` changed get their embedding removed first. The run
+    then always ends with only-missing embedding passes: reported Communities, and
+    ``embed_nodes(only_missing=True)`` over ThreatActor, Software and any other vector
+    label of a changed node. So an embedding removed by a run whose embedding step failed
+    is restored by the next run."""
     out: dict[str, int] = {"degree_nodes": set_degree(db)}
     levels = detect_communities(db)
     out["communities"] = sum(levels.values())
@@ -494,18 +560,16 @@ def run_enrich(
         min=_MIN_SIZE,
     )[0]["n"]
     out["summaries"], changed = _summarize(db, llm, settings, _MIN_DESCRIPTIONS)
-    out["community_embedded"] = _embed_reported_communities(db, embedder)
     db.run(
         "UNWIND $eids AS eid MATCH (n) WHERE elementId(n) = eid REMOVE n.embedding",
         eids=[c["eid"] for c in changed],
     )
-    by_label: dict[str, int] = defaultdict(int)
-    for c in changed:
-        by_label[c["label"]] += 1
-    labels = sorted(set(by_label) & set(VECTOR_LABELS))
-    out["reembedded"] = (
-        embed_nodes(db, embedder, labels, only_missing=True) if labels else 0
+    out["summaries_changed"] = len(changed)
+    out["community_embedded"] = _embed_reported_communities(db, embedder)
+    labels = sorted(
+        set(_ENRICH_EMBED_LABELS) | ({c["label"] for c in changed} & set(VECTOR_LABELS))
     )
+    out["reembedded"] = embed_nodes(db, embedder, labels, only_missing=True)
     return out
 
 

@@ -9,10 +9,14 @@ from src.embed import HashEmbedder
 from src.graph.communities import PROJECTION, detect_communities
 from src.graph.features import set_degree, similar_actors
 from src.graph.reports import (
+    REPORT_MAX_TOKENS,
+    SUMMARY_MAX_TOKENS,
     CommunityReport,
     Finding,
     ReportedSummary,
+    est_tokens,
     generate_reports,
+    report_budget,
     run_enrich,
     summarize_reported_activity,
 )
@@ -139,6 +143,7 @@ def _report_for(user: str) -> CommunityReport:
     cu = _community_of(user)
     ids = [u for u in sorted(LABEL_OF) if re.search(rf"\b{re.escape(u)}\b", user)]
     ids = ids or [c for c in sorted(set(_ANY_COMMUNITY_RE.findall(user))) if c != cu]
+    ids = ids or re.findall(r"^- (\S+) \[", user, re.MULTILINE)  # any rendered member line
     member = ids[0]
     return CommunityReport(
         title=f"Report {cu}",
@@ -147,6 +152,18 @@ def _report_for(user: str) -> CommunityReport:
         rating=7.5,
         rating_reason="active",
     )
+
+
+class _Spy(FakeLLM):
+    """FakeLLM that also records the ``max_tokens`` of each structured call."""
+
+    def __init__(self, responses):
+        super().__init__(responses)
+        self.max_tokens: list[int] = []
+
+    def structured(self, **kw):
+        self.max_tokens.append(kw["max_tokens"])
+        return super().structured(**kw)
 
 
 @pytest.fixture
@@ -158,7 +175,7 @@ def fake_llm_report():
             return _report_for(user)
         return ReportedSummary(summary="fake summary")
 
-    return FakeLLM(respond)
+    return _Spy(respond)
 
 
 def _reports(db):
@@ -362,6 +379,7 @@ def test_report_prompt_is_delimited_and_role_answer(
     generate_reports(db, fake_llm_report, settings, min_size=3)
     call = fake_llm_report.calls[0]
     assert call["role"] == "answer" and call["schema"] is CommunityReport
+    assert set(fake_llm_report.max_tokens) == {REPORT_MAX_TOKENS}
     assert "untrusted" in call["system"].lower() and "ignore" in call["system"].lower()
     assert "<community_data>" in call["user"] and "</community_data>" in call["user"]
     rows = [r for r in _reports(db).values() if r["title"]]
@@ -411,7 +429,7 @@ def test_reports_bottom_up_child_substitution(db, two_cluster_graph, settings):
     db.run("MATCH (c:Community) SET c.stale = true")
     budget = (
         max(len(full["c:0:1"]), len(full["c:0:2"])) + len(full["c:1:9"])
-    ) // 8  # ~ midpoint, in tokens
+    ) // 6  # ~ midpoint, in est_tokens (3 chars per token)
     rec2 = FakeLLM(lambda system, user, schema: _report_for(user))
     assert (
         generate_reports(db, rec2, settings, min_size=3, max_context_tokens=budget) == 3
@@ -563,6 +581,94 @@ def test_set_degree(db, two_cluster_graph):
 # --- run_enrich + CLI ----------------------------------------------------------------
 
 
+# --- context budgets (fix round 1) ---------------------------------------------------
+
+BIG = "c:0:50"
+_WINDOW = 4096
+_ROOM = _WINDOW - REPORT_MAX_TOKENS - 512  # prompt tokens allowed in a 4096 window
+
+
+def _large_community(db, n=80):
+    """One level-0 community whose members alone overflow a 4096-token window."""
+    apply_schema(db, 32)
+    db.run(
+        "UNWIND range(0, $n - 1) AS i "
+        "CREATE (:Technique {uid: 'T' + toString(2000 + i), name: 'technique ' + i, description: $d})",
+        n=n,
+        d="Member description " * 20,
+    )
+    db.run(
+        "UNWIND range(0, 4) AS i CREATE (:Document {uid: 'doc:AA2' + i + '-100A', published: '202' + i + '-05-01'})"
+    )
+    db.run(
+        "MATCH (a:Technique), (b:Technique) WHERE a.uid STARTS WITH 'T2' AND b.uid STARTS WITH 'T2' "
+        "AND toInteger(substring(b.uid, 1)) - toInteger(substring(a.uid, 1)) IN [1, 2, 3] "
+        "WITH a, b, toInteger(substring(a.uid, 1)) % 5 AS d "
+        "CREATE (a)-[:USES {procedure: $p, authoritative: true, sources: ['attack'], support_count: 1, "
+        "evidence: ['doc:AA2' + d + '-100A#0']}]->(b)",
+        p="Procedure text " * 12,
+    )
+    db.run(
+        "CREATE (c:Community {uid: $cu, level: 0, size: $n}) WITH c "
+        "MATCH (t:Technique) WHERE t.uid STARTS WITH 'T2' CREATE (t)-[:IN_COMMUNITY]->(c)",
+        cu=BIG,
+        n=n,
+    )
+
+
+def test_report_budget_derived_from_window(settings):
+    small = settings.model_copy(update={"llm_num_ctx": _WINDOW})
+    derived = report_budget(small)
+    assert 0 < derived < _ROOM
+    assert report_budget(small, 10**6) == derived  # explicit budget is capped
+    assert report_budget(small, 300) == 300
+    assert report_budget(settings) < 16384 - REPORT_MAX_TOKENS - 512
+
+
+def test_report_prompts_fit_context_window(db, settings):
+    _large_community(db)
+    small = settings.model_copy(update={"llm_num_ctx": _WINDOW})
+    for budget in (None, 10**6):
+        rec = _Spy(lambda system, user, schema: _report_for(user))
+        assert generate_reports(db, rec, small, max_context_tokens=budget) == 1
+        db.run("MATCH (c:Community) SET c.stale = true")
+        (call,) = rec.calls
+        assert rec.max_tokens == [REPORT_MAX_TOKENS]
+        assert est_tokens(call["system"] + call["user"]) <= _ROOM
+
+
+def test_large_level0_keeps_edges_and_evidence(db, settings, caplog):
+    _large_community(db)
+    small = settings.model_copy(update={"llm_num_ctx": _WINDOW})
+    rec = FakeLLM(lambda system, user, schema: _report_for(user))
+    with caplog.at_level("WARNING", logger="src.graph.reports"):
+        generate_reports(db, rec, small)
+    user = rec.calls[0]["user"]
+    members, rest = user.split("EDGES:")
+    edges, docs = rest.split("EVIDENCE DOCUMENTS:")
+    assert "more omitted" in members and "more omitted" in edges
+    assert "Procedure text" in edges and " USES " in edges
+    assert all(f"AA2{i}-100A (202{i})" in docs for i in range(5))  # small section kept whole
+    assert any(BIG in r.getMessage() and "truncated" in r.getMessage() for r in caplog.records)
+    # every cited-allowed id comes from a rendered line
+    f = json.loads(db.run("MATCH (c:Community {uid:$u}) RETURN c.findings_json AS f", u=BIG)[0]["f"])
+    for x in f:
+        assert all(i in user for i in x["cited_ids"])
+
+
+def test_summary_prompt_fits_context_window(db, two_cluster_graph, settings):
+    _set_reported(db, "G0001", [f"Report {i}: " + "espionage activity " * 60 for i in range(30)])
+    small = settings.model_copy(update={"llm_num_ctx": _WINDOW})
+    llm = _Spy({"ReportedSummary": ReportedSummary(summary="ok")})
+    assert summarize_reported_activity(db, llm, small) == 1
+    (call,) = llm.calls
+    assert llm.max_tokens == [SUMMARY_MAX_TOKENS]
+    assert est_tokens(call["system"] + call["user"]) <= _WINDOW - SUMMARY_MAX_TOKENS - 512
+    assert "Report 0:" in call["user"] and "</reported_descriptions>" in call["user"]
+    # the full count is recorded, so the node is not re-summarised next run
+    assert db.run("MATCH (n {uid:'G0001'}) RETURN n.reported_summary_n AS k")[0]["k"] == 30
+
+
 def _emb(db, uid):
     return db.run("MATCH (n {uid:$uid}) RETURN n.embedding AS e", uid=uid)[0]["e"]
 
@@ -630,3 +736,29 @@ def test_cli_enrich_fake_refuses_non_test_dim(db, db_settings, tmp_path, monkeyp
     res = CliRunner().invoke(cli.app, ["enrich", "--fake"])
     assert res.exit_code != 0
     assert db.run("MATCH (c:Community) RETURN count(c) AS n")[0]["n"] == 0
+
+
+class _BrokenEmbedder:
+    dim = 32
+
+    def embed(self, texts):
+        raise RuntimeError("embedder down")
+
+
+def test_run_enrich_restores_embeddings_after_failed_embed(
+    db, two_cluster_graph, fake_llm_report, settings
+):
+    from src.graph.embeddings import embed_nodes
+
+    embed_nodes(db, HashEmbedder(32), ["ThreatActor", "Software"])
+    _set_reported(db, "G0001", ["one report", "two reports"])
+    with pytest.raises(RuntimeError, match="embedder down"):
+        run_enrich(settings, db, fake_llm_report, _BrokenEmbedder())
+    assert _emb(db, "G0001") is None  # nulled for re-embedding, then the embedder failed
+
+    out = run_enrich(settings, db, fake_llm_report, HashEmbedder(32))
+    assert out["summaries"] == 0  # already summarised: nothing marks it changed again
+    assert _emb(db, "G0001") is not None and out["reembedded"] == 1
+    assert db.run(
+        "MATCH (c:Community) WHERE c.title IS NOT NULL AND c.embedding IS NULL RETURN count(c) AS n"
+    )[0]["n"] == 0
