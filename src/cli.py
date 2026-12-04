@@ -15,7 +15,8 @@ from rich.table import Table
 from src.config import get_settings
 from src.corpus.chunk import run_corpus
 from src.db import GraphDB
-from src.embed import get_embedder
+from src.embed import HashEmbedder, get_embedder
+from src.graph.reports import fake_enrich_llm, run_enrich
 from src.ingest.download import SOURCES, download_source
 from src.ingest.pipeline import (
     OFFLINE_FILES,
@@ -23,6 +24,7 @@ from src.ingest.pipeline import (
     run_ingest,
     seed_reference_nodes,
 )
+from src.llm import OllamaLLM, ensure_model
 from src.schema import LABELS, REL_TYPES, apply_schema
 
 app = typer.Typer(no_args_is_help=True, help="ThreatGraph: GraphRAG over cyber threat intelligence.")
@@ -125,6 +127,61 @@ def corpus(
         t.add_row(f"embedded {label}", f"{n:,}")
     console.print(t)
     console.print(f"corpus finished in {time.perf_counter() - t0:.1f}s")
+
+
+def _vector_dim(db: GraphDB, index: str) -> int | None:
+    rows = db.run("SHOW INDEXES YIELD name, options WHERE name = $n RETURN options", n=index)
+    if not rows:
+        return None
+    return int(rows[0]["options"]["indexConfig"]["vector.dimensions"])
+
+
+@app.command()
+def enrich(
+    fake: Annotated[
+        bool,
+        typer.Option(
+            "--fake",
+            help=(
+                "Smoke test only: FakeLLM placeholder reports and the 32-dim hash embedder. "
+                "Only for a test DB whose vector indexes are dim 32; refused on any other DB. "
+                "Never use on the live graph."
+            ),
+        ),
+    ] = False,
+) -> None:
+    """Degree, Leiden communities, community reports, reported summaries, embeddings."""
+    s = get_settings()
+    db = GraphDB.from_settings(s)
+    t0 = time.perf_counter()
+    llm = None
+    try:
+        if fake:
+            embedder = HashEmbedder()
+            dim = _vector_dim(db, "community_emb")
+            if dim is not None and dim != embedder.dim:
+                console.print(
+                    f"[red]--fake needs a dim-{embedder.dim} test DB; community_emb is dim {dim}. "
+                    "Refusing to write fake reports.[/red]"
+                )
+                raise typer.Exit(1)
+            llm = fake_enrich_llm()
+        else:
+            ensure_model(s)
+            llm = OllamaLLM(s, s.data_dir / "cache" / "llm.sqlite")
+            embedder = get_embedder(s)
+        res = run_enrich(s, db, llm, embedder)
+    finally:
+        if llm is not None and hasattr(llm, "close"):
+            llm.close()
+        db.close()
+    t = Table(title="Enrich")
+    t.add_column("metric")
+    t.add_column("count", justify="right")
+    for k, v in res.items():
+        t.add_row(k, f"{v:,}")
+    console.print(t)
+    console.print(f"enrich finished in {time.perf_counter() - t0:.1f}s")
 
 
 @app.command()
