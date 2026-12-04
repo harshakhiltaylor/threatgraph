@@ -83,3 +83,44 @@ def db_settings(monkeypatch, _neo4j_creds):
     _clean_tg_env(monkeypatch)
     uri, user, password = _neo4j_creds
     return Settings(_env_file=None, neo4j_uri=uri, neo4j_user=user, neo4j_password=password)
+
+
+@pytest.fixture
+def chunk_fixture():
+    from src.corpus.chunk import Chunk
+
+    text = (
+        "[AA00-000A] Initial access\n"
+        "APT29 exploited CVE-2023-42793 in JetBrains TeamCity to gain initial access. "
+        "The actor then used PowerShell to download additional tooling."
+    )
+    return Chunk(
+        uid="doc:AA00-000A#0",
+        doc_uid="doc:AA00-000A",
+        position=0,
+        heading="Initial access",
+        text=text,
+        token_count=len(text) // 4,
+    )
+
+
+@pytest.fixture
+def make_fake_llm():
+    """Factory: ``make_fake_llm([r1, r2, ...])`` -> FakeLLM answering call i with ``rs[i]``
+    (last response repeats; an Exception is raised). ``make_fake_llm(callable)`` passes through."""
+    from src.llm import FakeLLM
+
+    def build(responses):
+        if callable(responses) or isinstance(responses, dict):
+            return FakeLLM(responses)
+        seq = list(responses)
+        state = {"i": 0}
+
+        def respond(system, user, schema):
+            i = min(state["i"], len(seq) - 1)
+            state["i"] += 1
+            return seq[i]
+
+        return FakeLLM(respond)
+
+    return build
