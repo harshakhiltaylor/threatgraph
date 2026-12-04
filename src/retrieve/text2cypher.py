@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import re
+import unicodedata
 from typing import Any, Literal
 
 from neo4j.exceptions import ClientError
@@ -46,6 +47,7 @@ _LIMIT_RE = re.compile(r"\bLIMIT\b", re.IGNORECASE)
 _RETURN_RE = re.compile(r"\bRETURN\b", re.IGNORECASE)
 _TAG_RE = re.compile(r"<\s*/?\s*question\s*>", re.IGNORECASE)
 _ERR_MAX = 500
+_LINE_BREAKS = frozenset("\r\x0b\x0c\x85\u2028\u2029")
 
 SYSTEM = (
     "You translate questions about a cyber threat intelligence knowledge graph into ONE "
@@ -79,6 +81,10 @@ class CypherResult(BaseModel):
 def sanitize(cypher: str) -> tuple[str | None, int | None, str | None]:
     """One-pass lexer. Return (sanitised, index of trailing top-level ';' in the original,
     rejection reason). Strings become ''; comments become one space; backticks are rejected."""
+    if unicodedata.normalize("NFKC", cypher) != cypher:
+        return None, None, "non-NFKC text"
+    if any(c in _LINE_BREAKS or (c < " " and c not in "\t\n") for c in cypher):
+        return None, None, "control or non-LF line terminator"
     out: list[str] = []
     semis: list[int] = []
     i, n = 0, len(cypher)
