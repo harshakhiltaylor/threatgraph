@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Weakness_Catalog Name="CWE" Version="5.0" xmlns="http://cwe.mitre.org/cwe-8" xmlns:xhtml="http://www.w3.org/1999/xhtml">
+  <Weaknesses>
+    <Weakness ID="77" Name="Command Injection" Abstraction="Class" Structure="Simple" Status="Draft">
+      <Description>The product constructs a command
+        using <xhtml:b>externally-influenced</xhtml:b> input.</Description>
+      <Related_Weaknesses>
+        <Related_Weakness Nature="ChildOf" CWE_ID="74" View_ID="1000" Ordinal="Primary"/>
+        <Related_Weakness Nature="ChildOf" CWE_ID="707" View_ID="1003"/>
+        <Related_Weakness Nature="CanPrecede" CWE_ID="78" View_ID="1000"/>
+      </Related_Weaknesses>
+      <Related_Attack_Patterns>
+        <Related_Attack_Pattern CAPEC_ID="136"/>
+        <Related_Attack_Pattern CAPEC_ID="88"/>
+      </Related_Attack_Patterns>
+    </Weakness>
+    <Weakness ID="74" Name="Injection" Abstraction="Class" Status="Draft">
+      <Description>Improper neutralization.</Description>
+    </Weakness>
+    <Weakness ID="999" Name="Old Thing" Abstraction="Base" Status="Deprecated">
+      <Description>Gone.</Description>
+      <Related_Attack_Patterns><Related_Attack_Pattern CAPEC_ID="1"/></Related_Attack_Patterns>
+    </Weakness>
+  </Weaknesses>
+  <Categories>
+    <Category ID="16" Name="Configuration" Status="Draft"><Summary>cat</Summary></Category>
+  </Categories>
+</Weakness_Catalog>

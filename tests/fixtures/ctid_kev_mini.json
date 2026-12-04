@@ -1,0 +1,13 @@
+{"metadata": {"attack_version": "16.1"},
+ "mapping_objects": [
+  {"capability_id": "CVE-2024-3400", "mapping_type": "exploitation_technique", "attack_object_id": "T1190", "attack_object_name": "Exploit Public-Facing Application", "status": "complete"},
+  {"capability_id": "CVE-2024-3400", "mapping_type": "exploitation_technique", "attack_object_id": "T1190", "status": "complete"},
+  {"capability_id": "CVE-2021-1111", "mapping_type": "primary_impact", "attack_object_id": "T1086", "status": "complete"},
+  {"capability_id": "CVE-2021-2222", "mapping_type": "secondary_impact", "attack_object_id": "T1566.001", "status": "complete"},
+  {"capability_id": "CVE-2021-3333", "mapping_type": "weird_type", "attack_object_id": "T1190", "status": "complete"},
+  {"capability_id": "CVE-2021-4444", "mapping_type": "primary_impact", "attack_object_id": null, "status": "complete"},
+  {"capability_id": "CVE-2021-5555", "mapping_type": "primary_impact", "attack_object_id": "M1030", "status": "complete"},
+  {"capability_id": "", "mapping_type": "primary_impact", "attack_object_id": "T1190", "status": "complete"},
+  {"capability_id": "CVE-2021-6666", "mapping_type": "primary_impact", "attack_object_id": "TA0001", "status": "complete"},
+  {"capability_id": "CVE-2021-7777", "mapping_type": "primary_impact", "attack_object_id": "T1000", "status": "complete"}
+ ]}

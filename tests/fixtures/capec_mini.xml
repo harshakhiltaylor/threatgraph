@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Attack_Pattern_Catalog Name="CAPEC" Version="3.9" xmlns="http://capec.mitre.org/capec-3" xmlns:xhtml="http://www.w3.org/1999/xhtml">
+  <Attack_Patterns>
+    <Attack_Pattern ID="88" Name="OS Command Injection" Abstraction="Standard" Status="Stable">
+      <Description>An adversary injects commands.</Description>
+      <Likelihood_Of_Attack>High</Likelihood_Of_Attack>
+      <Typical_Severity>Very High</Typical_Severity>
+      <Taxonomy_Mappings>
+        <Taxonomy_Mapping Taxonomy_Name="ATTACK"><Entry_ID>1190</Entry_ID><Entry_Name>x</Entry_Name></Taxonomy_Mapping>
+        <Taxonomy_Mapping Taxonomy_Name="WASC"><Entry_ID>31</Entry_ID></Taxonomy_Mapping>
+      </Taxonomy_Mappings>
+    </Attack_Pattern>
+    <Attack_Pattern ID="132" Name="Hijack" Abstraction="Detailed" Status="Draft">
+      <Description>Hijack.</Description>
+      <Taxonomy_Mappings>
+        <Taxonomy_Mapping Taxonomy_Name="ATTACK"><Entry_ID>1574.010</Entry_ID></Taxonomy_Mapping>
+        <Taxonomy_Mapping Taxonomy_Name="ATTACK"><Entry_ID>T1566.001</Entry_ID></Taxonomy_Mapping>
+        <Taxonomy_Mapping Taxonomy_Name="ATTACK"><Entry_ID>bogus</Entry_ID></Taxonomy_Mapping>
+        <Taxonomy_Mapping Taxonomy_Name="ATTACK"><Entry_ID>1190.5</Entry_ID></Taxonomy_Mapping>
+      </Taxonomy_Mappings>
+    </Attack_Pattern>
+    <Attack_Pattern ID="5" Name="Dead" Status="Deprecated">
+      <Description>x</Description>
+      <Taxonomy_Mappings><Taxonomy_Mapping Taxonomy_Name="ATTACK"><Entry_ID>1190</Entry_ID></Taxonomy_Mapping></Taxonomy_Mappings>
+    </Attack_Pattern>
+  </Attack_Patterns>
+</Attack_Pattern_Catalog>
