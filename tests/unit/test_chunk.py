@@ -1,4 +1,5 @@
 from datetime import date
+from itertools import pairwise
 
 from src.corpus.chunk import approx_tokens, chunk_advisory, corpus_batch
 from src.corpus.cisa import Advisory, Section
@@ -21,9 +22,45 @@ def test_chunk_sizes_and_overlap():
     cs = chunk_advisory(adv, 800, 100)
     assert len(cs) >= 2 and all(c.token_count <= 900 for c in cs) and cs[0].uid == "doc:AA00-000A#0"
     assert cs[0].text.startswith("[AA00-000A] Tech")
-    # overlap: the head of chunk 1 repeats the tail of chunk 0
-    head = cs[1].text.split("\n", 1)[1][:30]
-    assert head in cs[0].text
+
+
+def _overlap_chars(prev: str, nxt: str) -> int:
+    """Longest k such that the first k chars of ``nxt`` body are the last k of ``prev`` body."""
+    p, n = prev.split("\n", 1)[1], nxt.split("\n", 1)[1]
+    return max((k for k in range(1, min(len(p), len(n)) + 1) if p.endswith(n[:k])), default=0)
+
+
+def test_overlap_is_real_tail_of_previous_chunk():
+    text = " ".join(f"Sentence number {i:04d} ends here." for i in range(300))
+    cs = chunk_advisory(_adv([Section("S", text)]), 200, 40)
+    assert len(cs) >= 3
+    for a, b in pairwise(cs):
+        k = _overlap_chars(a.text, b.text)
+        assert 20 <= approx_tokens("x" * k) <= 40
+        assert b.text.split("\n", 1)[1].startswith("Sentence")  # sentence-aligned carry
+    assert all(c.token_count <= 200 for c in cs)
+
+
+def test_overlap_from_oversized_paragraphs_and_char_fallback():
+    paras = "\n\n".join(f"P{j} " + "alpha beta gamma. " * 70 for j in range(5))  # ~315 tokens each
+    cs = chunk_advisory(_adv([Section("S", paras)]), 800, 100)
+    assert len(cs) >= 2 and all(c.token_count <= 800 for c in cs)
+    for a, b in pairwise(cs):
+        assert _overlap_chars(a.text, b.text) > 100
+    one_sentence = " ".join(f"w{i}" for i in range(1500))  # no sentence boundary: character tail at a word boundary
+    cs = chunk_advisory(_adv([Section("S", one_sentence)]), 300, 50)
+    assert len(cs) >= 2 and all(c.token_count <= 300 for c in cs)
+    assert all(0 < approx_tokens("x" * _overlap_chars(a.text, b.text)) <= 50 for a, b in pairwise(cs))
+
+
+def test_no_overlap_across_sections():
+    s1 = " ".join(f"Alpha {i:03d} sentence." for i in range(200))
+    s2 = " ".join(f"Bravo {i:03d} sentence." for i in range(200))
+    cs = chunk_advisory(_adv([Section("A", s1), Section("B", s2)]), 200, 40)
+    first_b = next(c for c in cs if c.heading == "B")
+    assert "Alpha" not in first_b.text
+    prev = cs[cs.index(first_b) - 1]
+    assert prev.heading == "A" and _overlap_chars(prev.text, first_b.text) == 0
 
 
 def test_paragraphs_not_split_and_sections_separate():

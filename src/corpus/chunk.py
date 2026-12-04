@@ -57,7 +57,7 @@ def _hard_split(s: str, max_chars: int) -> list[str]:
     return [s[i : i + max_chars] for i in range(0, len(s), max_chars)]
 
 
-def _units(text: str, budget: int) -> list[tuple[str, str]]:
+def _units(text: str, budget: int, slice_tokens: int) -> list[tuple[str, str]]:
     """``(piece, separator_before)`` units: paragraphs, or sentences for an oversized
     paragraph (and character slices for an oversized sentence)."""
     out: list[tuple[str, str]] = []
@@ -71,7 +71,7 @@ def _units(text: str, budget: int) -> list[tuple[str, str]]:
         for sent in (s.strip() for s in _SENT.split(para)):
             if not sent:
                 continue
-            for piece in _hard_split(sent, budget * 4) if approx_tokens(sent) > budget else [sent]:
+            for piece in _hard_split(sent, slice_tokens * 4) if approx_tokens(sent) > budget else [sent]:
                 out.append((piece, "\n\n" if first else " "))
                 first = False
     return out
@@ -79,6 +79,34 @@ def _units(text: str, budget: int) -> list[tuple[str, str]]:
 
 def _render(units: list[tuple[str, str]]) -> str:
     return "".join((sep if i else "") + piece for i, (piece, sep) in enumerate(units))
+
+
+def _tail(units: list[tuple[str, str]], overlap_tokens: int) -> list[tuple[str, str]]:
+    """Trailing units totalling at most ``overlap_tokens``. Whole units are taken while they
+    fit; the first unit that does not fit contributes its trailing sentences, or, failing
+    that, a trailing character slice starting at a word boundary."""
+    tail: list[tuple[str, str]] = []
+    if overlap_tokens <= 0:
+        return tail
+    for piece, sep in reversed(units):
+        if approx_tokens(_render([(piece, sep), *tail])) <= overlap_tokens:
+            tail.insert(0, (piece, sep))
+            continue
+        sents = [x for x in _SENT.split(piece) if x]
+        if len(sents) > 1:
+            for sent in reversed(sents):
+                if approx_tokens(_render([(sent, " "), *tail])) > overlap_tokens:
+                    break
+                tail.insert(0, (sent, " "))
+        if not tail:
+            n = max(1, overlap_tokens * 4 - 1)
+            cut = piece[-n:]
+            if len(cut) < len(piece):
+                _, _, rest = cut.partition(" ")
+                cut = rest or cut
+            tail.insert(0, (cut.lstrip(), " "))
+        break
+    return tail
 
 
 def chunk_advisory(adv: Advisory, target_tokens: int = 800, overlap_tokens: int = 100) -> list[Chunk]:
@@ -97,15 +125,11 @@ def chunk_advisory(adv: Advisory, target_tokens: int = 800, overlap_tokens: int 
         budget = max(1, target_tokens - approx_tokens(prefix) - 1)
         cur: list[tuple[str, str]] = []
         fresh = 0  # units in cur that are not overlap carry
-        for unit in _units(sec.text, budget):
+        for unit in _units(sec.text, budget, max(1, budget - overlap_tokens)):
             if cur and approx_tokens(_render([*cur, unit])) > budget:
                 if fresh:
                     emit(sec.heading, prefix, cur)
-                tail: list[tuple[str, str]] = []
-                for u in reversed(cur):
-                    if approx_tokens(_render([u, *tail])) > overlap_tokens:
-                        break
-                    tail.insert(0, u)
+                tail = _tail(cur, overlap_tokens)
                 while tail and approx_tokens(_render([*tail, unit])) > budget:
                     tail.pop(0)
                 cur, fresh = tail, 0
