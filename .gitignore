@@ -1,0 +1,6 @@
+.env
+data/
+eval/results/*/*
+!eval/results/*/summary.md
+.venv/
+__pycache__/
