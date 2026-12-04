@@ -1,0 +1,107 @@
+{
+ "name": "Threat Actor",
+ "type": "threat-actor",
+ "uuid": "7cdff317-a673-4474-84ec-4f1754947823",
+ "version": 360,
+ "values": [
+  {
+   "value": "Hellsing",
+   "uuid": "af482dde-9e47-48d5-9cb2-cf8f6d6303d3",
+   "description": "This threat actor uses spear-phishing techniques to compromise diplomatic targets in Southeast Asia, India, and the United States. It also seems to have targeted the APT 30. Possibly uses the same inf",
+   "meta": {
+    "country": "CN",
+    "cfr-target-category": [
+     "Government"
+    ]
+   }
+  },
+  {
+   "value": "APT29",
+   "uuid": "b2056ff0-00b9-482e-b11c-c771daa5f28a",
+   "description": "A 2015 report by F-Secure describe APT29 as: 'The Dukes are a well-resourced, highly dedicated and organized cyberespionage group that we believe has been working for the Russian Federation since at l",
+   "meta": {
+    "synonyms": [
+     "Group 100",
+     "COZY BEAR",
+     "The Dukes",
+     "Minidionis",
+     "SeaDuke",
+     "YTTRIUM",
+     "IRON HEMLOCK",
+     "Grizzly Steppe",
+     "G0016",
+     "ATK7",
+     "Cloaked Ursa",
+     "TA421",
+     "Blue Kitsune",
+     "ITG11",
+     "BlueBravo",
+     "Nobelium",
+     "UAC-0029",
+     "ICECAP",
+     "ICE RELIC"
+    ],
+    "country": "RU",
+    "cfr-target-category": [
+     "Government",
+     "Private sector"
+    ]
+   }
+  },
+  {
+   "value": "Lazarus Group",
+   "uuid": "68391641-859f-4a9a-9a1e-3e5cf71ec376",
+   "description": "Since 2009, HIDDEN COBRA actors have leveraged their capabilities to target and compromise a range of victims; some intrusions have resulted in the exfiltration of data while others have been disrupti",
+   "meta": {
+    "synonyms": [
+     "Operation DarkSeoul",
+     "Dark Seoul",
+     "Hidden Cobra",
+     "Hastati Group",
+     "Andariel",
+     "Unit 121",
+     "Bureau 121",
+     "NewRomanic Cyber Army Team",
+     "Bluenoroff",
+     "Subgroup: Bluenoroff",
+     "Group 77",
+     "Labyrinth Chollima",
+     "Operation Troy",
+     "Operation GhostSecret",
+     "Operation AppleJeus",
+     "APT38",
+     "APT 38",
+     "Stardust Chollima",
+     "Whois Hacking Team",
+     "Zinc",
+     "Appleworm",
+     "Nickel Academy",
+     "APT-C-26",
+     "NICKEL GLADSTONE",
+     "COVELLITE",
+     "ATK3",
+     "G0032",
+     "ATK117",
+     "G0082",
+     "Citrine Sleet",
+     "DEV-0139",
+     "DEV-1222",
+     "Diamond Sleet",
+     "ZINC",
+     "Sapphire Sleet",
+     "COPERNICIUM",
+     "TA404",
+     "Lazarus group",
+     "BeagleBoyz",
+     "Moonstone Sleet",
+     "Black Artemis"
+    ],
+    "country": "KP",
+    "cfr-target-category": [
+     "Government",
+     "Private sector"
+    ]
+   }
+  }
+ ]
+}
