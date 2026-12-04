@@ -9,7 +9,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urlparse
 
 from bs4 import BeautifulSoup, Comment, NavigableString, Tag
 
@@ -29,25 +29,34 @@ __all__ = [
 
 log = logging.getLogger(__name__)
 
-# Verified live 2026-12-04: the listing is server-rendered and paginated with ``page=N``
-# (0-based, 10 items/page). The advisory-type facet (``f[0]=advisory_type:94``) is NOT applied
-# server-side and the unfiltered list is dominated by KEV alerts, so we use the working
-# ``search_api_fulltext=aa<yy>`` query once per year and filter hrefs to AA advisory paths.
-LISTING_URL = "https://www.cisa.gov/news-events/cybersecurity-advisories"
+# Verified live 2026-12-04: the Drupal sitemap lists every advisory page (177 AA URLs, 2018-2026,
+# in one un-paged urlset; the sitemap index only has "default" and "documents", the latter has
+# no advisories). The HTML listing's advisory-type facet is ignored server-side and its
+# fulltext search is not an enumeration (aa25 -> 3 hits), so neither is used.
+SITEMAP_URL = "https://www.cisa.gov/default/sitemap.xml"
 BASE = "https://www.cisa.gov/news-events/cybersecurity-advisories"
-SEARCH_PARAM = "search_api_fulltext"
-PAGE_PARAM = "page"
-FIRST_YEAR = 2020
-MAX_PAGES_PER_YEAR = 30
-REQUEST_GAP_S = 1.0
 # cisa.gov's WAF answers 403 to httpx's default "Accept-Encoding: gzip, deflate" (verified
 # live, repeatable) but accepts a bare "gzip"; the User-Agent stays ThreatGraph-research/0.1.
 _HEADERS = {"Accept-Encoding": "gzip"}
 
-_AA_PATH = re.compile(r"/news-events/cybersecurity-advisories/(aa(\d{2})-(\d{3})[a-z])$", re.IGNORECASE)
+_AA_PATH = re.compile(
+    r"/news-events/cybersecurity-advisories/(aa(\d{2})-(\d{3})[a-z])$", re.IGNORECASE
+)
 _BOILERPLATE = re.compile(r"This product is provided subject to", re.IGNORECASE)
-_IOC_HEADER = re.compile(r"\b(?:IPs?|Domains?|Hash(?:es)?|SHA-?256|MD5)\b", re.IGNORECASE)
-_DROP_TAGS = ("script", "style", "noscript", "nav", "footer", "header", "aside", "form", "svg")
+_IOC_HEADER = re.compile(
+    r"\b(?:IPs?|Domains?|Hash(?:es)?|SHA-?256|MD5)\b", re.IGNORECASE
+)
+_DROP_TAGS = (
+    "script",
+    "style",
+    "noscript",
+    "nav",
+    "footer",
+    "header",
+    "aside",
+    "form",
+    "svg",
+)
 
 
 @dataclass
@@ -74,37 +83,23 @@ def _doc_id(url: str) -> str:
     return m.group(1).upper()
 
 
-def _listing_page(client, year2: str, page: int) -> list[str]:
-    params = {SEARCH_PARAM: f"aa{year2}", PAGE_PARAM: page}
-    soup = BeautifulSoup(dl._get(client, LISTING_URL, params=params, headers=_HEADERS).text, "lxml")
-    out: list[str] = []
-    for a in soup.find_all("a", href=True):
-        path = urlparse(urljoin(LISTING_URL, a["href"])).path
-        m = _AA_PATH.search(path)
-        if m and m.group(2) == year2:
-            out.append(f"{BASE}/{m.group(1)}")
-    return out
+def _sort_key(doc_id: str) -> tuple[int, int, str]:
+    m = re.match(r"AA(\d{2})-(\d{3})([A-Z])$", doc_id)
+    return int(m.group(1)), int(m.group(2)), m.group(3)
 
 
 def discover_advisories(settings: Settings, max_n: int) -> list[str]:
-    """Up to ``max_n`` AA advisory URLs, newest year first, listing order within a year."""
-    urls: list[str] = []
-    seen: set[str] = set()
-    first = True
+    """Up to ``max_n`` AA advisory URLs from the CISA sitemap, newest first (by the date
+    encoded in the id), deduplicated, absolute."""
     with dl._client() as client:
-        for year in range(date.today().year, FIRST_YEAR - 1, -1):
-            for page in range(MAX_PAGES_PER_YEAR):
-                if len(urls) >= max_n:
-                    return urls[:max_n]
-                if not first:
-                    dl._sleep(REQUEST_GAP_S)
-                first = False
-                new = [u for u in dict.fromkeys(_listing_page(client, f"{year % 100:02d}", page)) if u not in seen]
-                if not new:
-                    break
-                seen.update(new)
-                urls.extend(new)
-    return urls[:max_n]
+        xml = dl._get(client, SITEMAP_URL, headers=_HEADERS).text
+    ids: set[str] = set()
+    for loc in re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", xml):
+        m = _AA_PATH.search(urlparse(loc).path)
+        if m:
+            ids.add(m.group(1).upper())
+    ordered = sorted(ids, key=_sort_key, reverse=True)
+    return [f"{BASE}/{i.lower()}" for i in ordered[:max_n]]
 
 
 def fetch_advisory(url: str, settings: Settings) -> Path:
@@ -153,7 +148,13 @@ def parse_advisory(html: str, url: str) -> Advisory:
     soup = BeautifulSoup(html, "lxml")
     h1 = soup.find("h1")
     og = soup.find("meta", property="og:title")
-    title = _norm(h1.get_text(" ")) if h1 else _norm(re.sub(r"\s*\|\s*CISA$", "", og["content"])) if og else doc_id
+    title = (
+        _norm(h1.get_text(" "))
+        if h1
+        else _norm(re.sub(r"\s*\|\s*CISA$", "", og["content"]))
+        if og
+        else doc_id
+    )
     published = _published(soup, doc_id)
 
     body = soup.select_one(".l-full__main") or soup.find("main") or soup.body or soup
@@ -187,7 +188,11 @@ def parse_advisory(html: str, url: str) -> Advisory:
             flush()
             heading, parts = _norm(node.get_text(" ")), []
             skip.update(id(s) for s in node.descendants)
-        elif isinstance(node, NavigableString) and not isinstance(node, Comment) and id(node) not in skip:
+        elif (
+            isinstance(node, NavigableString)
+            and not isinstance(node, Comment)
+            and id(node) not in skip
+        ):
             parts.append(str(node))
     flush()
 
@@ -200,13 +205,16 @@ def save_gold(
     revoked: dict[str, str] | None = None,
     known: set[str] | None = None,
 ) -> Path:
-    """Write ``{doc_id: [technique ids]}``. IDs are remapped through ``revoked`` then, if
-    ``known`` is given, IDs outside it are dropped. Counts are logged per document."""
-    out: dict[str, list[str]] = {}
-    for adv in advisories:
+    """Write ``gold_techniques.json`` (``{doc_id: [technique ids]}``) and
+    ``gold_text_ids.json`` (same shape: the subset of technique IDs literally present in the
+    kept section text, so extraction F1 can also be reported on gold IDs absent from the text).
+    IDs are remapped through ``revoked`` then, if ``known`` is given, dropped when not in it;
+    counts are logged per document."""
+
+    def clean(raw: set[str]) -> tuple[set[str], int, int]:
         ids: set[str] = set()
         remapped = 0
-        for tid in adv.gold_techniques:
+        for tid in raw:
             cur = resolve_revoked(tid, revoked) if revoked else tid
             remapped += cur != tid
             ids.add(cur)
@@ -214,10 +222,29 @@ def save_gold(
         if known is not None:
             dropped = len(ids - known)
             ids &= known
+        return ids, remapped, dropped
+
+    gold: dict[str, list[str]] = {}
+    in_text: dict[str, list[str]] = {}
+    for adv in advisories:
+        ids, remapped, dropped = clean(adv.gold_techniques)
         if remapped or dropped:
-            log.info("%s: gold techniques remapped=%d dropped=%d", adv.doc_id, remapped, dropped)
-        out[adv.doc_id] = sorted(ids)
-    path = settings.data_dir / "processed" / "gold_techniques.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(out, indent=2, sort_keys=True), encoding="utf-8")
+            log.info(
+                "%s: gold techniques remapped=%d dropped=%d",
+                adv.doc_id,
+                remapped,
+                dropped,
+            )
+        text_ids, _, _ = clean(
+            extract_ids(" ".join(s.text for s in adv.sections))["technique"]
+        )
+        gold[adv.doc_id] = sorted(ids)
+        in_text[adv.doc_id] = sorted(ids & text_ids)
+    out_dir = settings.data_dir / "processed"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    path = out_dir / "gold_techniques.json"
+    path.write_text(json.dumps(gold, indent=2, sort_keys=True), encoding="utf-8")
+    (out_dir / "gold_text_ids.json").write_text(
+        json.dumps(in_text, indent=2, sort_keys=True), encoding="utf-8"
+    )
     return path

@@ -3,7 +3,7 @@ import re
 from datetime import date
 from pathlib import Path
 
-import httpx
+from bs4 import BeautifulSoup
 
 from src.corpus import cisa
 from src.corpus.cisa import (
@@ -14,6 +14,7 @@ from src.corpus.cisa import (
     parse_advisory,
     save_gold,
 )
+from src.ids import extract_ids
 
 FIX = Path(__file__).parent.parent / "fixtures"
 URL = "https://www.cisa.gov/news-events/cybersecurity-advisories/aa24-193a"
@@ -36,12 +37,28 @@ def test_parse_removes_attack_tables_and_keeps_gold():
     assert adv.title.startswith("CISA Red Team")
     assert "This product is provided subject to" not in body
     assert "Related Advisories" not in body
+    tables = BeautifulSoup((FIX / "cisa_aa_sample.html").read_text(), "lxml").find_all(
+        "table"
+    )
+    attack = [tb for tb in tables if extract_ids(tb.get_text(" "))["technique"]]
+    assert len(attack) == 9
+    assert (
+        set().union(*(extract_ids(tb.get_text(" "))["technique"] for tb in attack))
+        == adv.gold_techniques
+    )
+    for tb in (
+        attack
+    ):  # no cell text of any ATT&CK table survives (whole "Use" cells, not just IDs)
+        for row in tb.find_all("tr")[1:]:
+            use = " ".join(row.find_all("td")[-1].get_text(" ").split())
+            assert use and use not in " ".join(body.split())
+    # inline mentions in prose are real content and stay (hence gold_text_ids.json)
+    assert extract_ids(body)["technique"]
 
 
-def test_discover_filters(respx_mock, tmp_settings, monkeypatch):
-    monkeypatch.setattr(cisa.dl, "_sleep", lambda s: None)
-    respx_mock.get(url__startswith="https://www.cisa.gov/news-events/cybersecurity-advisories").respond(
-        text=(FIX / "cisa_listing_sample.html").read_text()
+def test_discover_filters(respx_mock, tmp_settings):
+    respx_mock.get(cisa.SITEMAP_URL).respond(
+        text=(FIX / "cisa_sitemap_sample.xml").read_text()
     )
     urls = discover_advisories(tmp_settings, 5)
     assert urls and all(re.search(r"/aa\d{2}-\d{3}[a-z]$", u) for u in urls)
@@ -49,28 +66,33 @@ def test_discover_filters(respx_mock, tmp_settings, monkeypatch):
     assert len(urls) == len(set(urls)) <= 5
 
 
-def test_discover_paginates_newest_first_and_stops(respx_mock, tmp_settings, monkeypatch):
-    monkeypatch.setattr(cisa.dl, "_sleep", lambda s: None)
-
-    def listing(*ids):
-        links = "".join(f'<a href="/news-events/cybersecurity-advisories/{i}">x</a>' for i in ids)
-        return f"<html><body>{links}<a href='/news-events/alerts/2026/1/1/x'>alert</a></body></html>"
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        q = request.url.params
-        year, page = q.get("search_api_fulltext"), int(q.get("page", "0"))
-        pages = {
-            ("aa26", 0): ["aa26-002a", "aa26-001a"],
-            ("aa26", 1): ["aa26-001a"],  # duplicate only -> stop paging this year
-            ("aa25", 0): ["aa25-100a"],
-        }
-        return httpx.Response(200, text=listing(*pages.get((year, page), [])))
-
-    respx_mock.get(url__startswith=cisa.LISTING_URL).mock(side_effect=handler)
-    urls = discover_advisories(tmp_settings, 10)
-    assert urls[:3] == [f"{cisa.BASE}/aa26-002a", f"{cisa.BASE}/aa26-001a", f"{cisa.BASE}/aa25-100a"]
-    assert len(set(urls)) == len(urls)
-    assert discover_advisories(tmp_settings, 2) == urls[:2]
+def test_discover_sorted_newest_first_dedup_and_cut(respx_mock, tmp_settings):
+    locs = [
+        "aa24-193a",
+        "aa25-010b",
+        "aa25-010a",
+        "aa19-024a",
+        "aa25-100a",
+        "aa25-010a",
+        "ar25-001a",
+        "aa26-001a/extra",
+    ]
+    xml = (
+        "<urlset>"
+        + "".join(f"<url><loc>{cisa.BASE}/{x}</loc></url>" for x in locs)
+        + "<url><loc>https://www.cisa.gov/news-events/alerts/2026/01/01/aa26-999a</loc></url></urlset>"
+    )
+    route = respx_mock.get(cisa.SITEMAP_URL).respond(text=xml)
+    got = discover_advisories(tmp_settings, 10)
+    assert [u.rsplit("/", 1)[1] for u in got] == [
+        "aa25-100a",
+        "aa25-010b",
+        "aa25-010a",
+        "aa24-193a",
+        "aa19-024a",
+    ]
+    assert discover_advisories(tmp_settings, 2) == got[:2]
+    assert route.calls[0].request.headers["accept-encoding"] == "gzip"
 
 
 def test_fetch_advisory_caches(respx_mock, tmp_settings):
@@ -81,7 +103,9 @@ def test_fetch_advisory_caches(respx_mock, tmp_settings):
     assert fetch_advisory(URL, tmp_settings) == p
     assert route.call_count == 1
     assert route.calls[0].request.headers["user-agent"] == "ThreatGraph-research/0.1"
-    assert route.calls[0].request.headers["accept-encoding"] == "gzip"  # cisa.gov WAF 403s the httpx default
+    assert (
+        route.calls[0].request.headers["accept-encoding"] == "gzip"
+    )  # cisa.gov WAF 403s the httpx default
 
 
 def test_ioc_tables_removed_other_tables_kept():
@@ -108,7 +132,10 @@ def test_boilerplate_removed_whitespace_normalised_and_empty_dropped():
     adv = parse_advisory(html, URL)
     assert [s.heading for s in adv.sections] == ["A", "B"]
     assert adv.sections[0].text == "hello world"
-    assert "NAVTEXT" not in adv.sections[0].text and "FOOTERTEXT" not in adv.sections[1].text
+    assert (
+        "NAVTEXT" not in adv.sections[0].text
+        and "FOOTERTEXT" not in adv.sections[1].text
+    )
     assert "var x" not in adv.sections[0].text
     assert adv.gold_cves == {"CVE-2024-3400"}
     assert adv.gold_techniques == {"T1059.001"}
@@ -117,19 +144,59 @@ def test_boilerplate_removed_whitespace_normalised_and_empty_dropped():
 
 def test_published_meta_then_id_fallback():
     meta = '<meta property="article:published_time" content="2023-05-06T00:00:00Z"/>'
-    assert parse_advisory(_html("<h2>A</h2><p>x</p>", meta), URL).published == date(2023, 5, 6)
+    assert parse_advisory(_html("<h2>A</h2><p>x</p>", meta), URL).published == date(
+        2023, 5, 6
+    )
     # no metadata: AA24-193A encodes year 2024, day-of-year 193 -> 2024-07-11
-    assert parse_advisory(_html("<h2>A</h2><p>x</p>"), URL).published == date(2024, 7, 11)
+    assert parse_advisory(_html("<h2>A</h2><p>x</p>"), URL).published == date(
+        2024, 7, 11
+    )
 
 
 def _adv(doc_id, techs):
-    return Advisory(doc_id, "t", "u", date(2024, 1, 1), [Section("h", "x")], set(techs), set())
+    return Advisory(
+        doc_id, "t", "u", date(2024, 1, 1), [Section("h", "x")], set(techs), set()
+    )
 
 
 def test_save_gold_remaps_drops_and_shape(tmp_settings):
-    advs = [_adv("AA24-001A", {"T1086", "T1059.001", "T9999"}), _adv("AA20-002B", set())]
-    path = save_gold(advs, tmp_settings, revoked={"T1086": "T1059.001", "T1": "T1059"}, known={"T1059.001", "T1566"})
+    advs = [
+        _adv("AA24-001A", {"T1086", "T1059.001", "T9999"}),
+        _adv("AA20-002B", set()),
+    ]
+    path = save_gold(
+        advs,
+        tmp_settings,
+        revoked={"T1086": "T1059.001", "T1": "T1059"},
+        known={"T1059.001", "T1566"},
+    )
     assert path == tmp_settings.data_dir / "processed" / "gold_techniques.json"
     assert json.loads(path.read_text()) == {"AA24-001A": ["T1059.001"], "AA20-002B": []}
     path = save_gold(advs, tmp_settings)  # no revoked/known: raw ids
     assert json.loads(path.read_text())["AA24-001A"] == ["T1059.001", "T1086", "T9999"]
+
+
+def test_save_gold_text_ids_file(tmp_settings):
+    adv = Advisory(
+        "AA24-001A",
+        "t",
+        "u",
+        date(2024, 1, 1),
+        [Section("h", "saw T1059.001 and T1086 and T1036 here")],
+        {"T1059.001", "T1086", "T1574"},
+        set(),
+    )
+    save_gold(
+        [adv],
+        tmp_settings,
+        revoked={"T1086": "T1059.001"},
+        known={"T1059.001", "T1574", "T1036"},
+    )
+    proc = tmp_settings.data_dir / "processed"
+    assert json.loads((proc / "gold_techniques.json").read_text()) == {
+        "AA24-001A": ["T1059.001", "T1574"]
+    }
+    # only gold IDs literally in text (T1036 is prose-only, not gold; T1574 is table-only)
+    assert json.loads((proc / "gold_text_ids.json").read_text()) == {
+        "AA24-001A": ["T1059.001"]
+    }
