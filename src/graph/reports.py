@@ -13,8 +13,8 @@ from pydantic import BaseModel, Field, ValidationError
 from src.graph.communities import detect_communities
 from src.graph.embeddings import embed_nodes, embedding_text
 from src.graph.features import set_degree
+from src.graph.projections import drop_projection
 from src.llm import FakeLLM, LLMFailure, LLMItem
-from src.retrieve.ppr import drop_projection
 from src.schema import VECTOR_LABELS
 
 if TYPE_CHECKING:

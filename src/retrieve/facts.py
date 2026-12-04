@@ -4,11 +4,33 @@ from __future__ import annotations
 
 import math
 import operator
+from collections.abc import Iterable
 from dataclasses import dataclass, field
+
+from src.schema import LABELS
 
 # Lexical (Document, Chunk) and Community nodes are not entities: retrievers never expand
 # through them and they do not count towards an entity's degree (as in graph.features).
 NON_ENTITY = ("Document", "Chunk", "Community")
+ENTITY_LABELS = tuple(sorted(LABELS - set(NON_ENTITY)))
+
+
+def match_uids(var: str, uids_expr: str, labels: Iterable[str] = ENTITY_LABELS) -> str:
+    """Cypher clause binding ``var`` to the nodes whose ``uid`` is in ``uids_expr`` (e.g.
+    ``$seeds`` or ``[$a]``) and that carry one of ``labels``.
+
+    Uid constraints are per label, so an unlabelled ``(n) WHERE n.uid IN ...`` scans every
+    node. This is one ``UNION`` branch per label instead, each a unique-index seek (UNION
+    also dedupes a node carrying two labels). ``var``, ``uids_expr`` and ``labels`` are
+    caller constants; labels are re-checked against the schema whitelist."""
+    labels = sorted(set(labels))
+    bad = [x for x in labels if x not in LABELS]
+    if bad or not labels:
+        raise ValueError(f"invalid labels: {bad or labels!r}")
+    branches = "\n  UNION\n  ".join(
+        f"MATCH ({var}:`{x}`) WHERE {var}.uid IN {uids_expr} RETURN {var}" for x in labels
+    )
+    return f"CALL () {{\n  {branches}\n}}"
 
 
 def non_entity(var: str) -> str:

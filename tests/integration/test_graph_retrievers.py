@@ -385,3 +385,139 @@ def test_run_enrich_drops_ppr_projection(db, small_graph, settings):
     assert _exists(db)
     run_enrich(settings, db, fake_enrich_llm(), HashEmbedder(32))
     assert not _exists(db)
+
+
+# --- fix round 1: indexed lookups ----------------------------------------------------------
+
+
+def _plan_ops(db, query: str, **params) -> list[str]:
+    with db._driver.session() as s:
+        plan = s.run("EXPLAIN " + query, **params).consume().plan
+
+    def walk(p):
+        yield p["operatorType"].split("@")[0]
+        for c in p.get("children", []):
+            yield from walk(c)
+
+    return list(walk(plan))
+
+
+def test_lookups_use_uid_seeks_not_scans(db, small_graph):
+    from src.retrieve import local, paths, ppr
+
+    for q, params in [
+        (local._SEEDS_Q, {"seeds": ["G0001"]}),
+        (paths._PATHS_Q.replace("__HOPS__", "5"), {"a": "G0001", "b": "CWE-77", "limit": 3, "cap": 30}),
+        (ppr._PPR_Q, {"g": "tg_ppr", "seeds": ["G0001"], "targets": ["Mitigation"], "damping": 0.85, "k": 3}),
+    ]:
+        ops = _plan_ops(db, q, **params)
+        assert "AllNodesScan" not in ops, ops
+        assert any("NodeUniqueIndexSeek" in o for o in ops), ops
+
+
+def test_unlabelled_uid_lookup_across_labels(db, small_graph):
+    seeds = ["G0001", "CVE-2024-3400", "M1030", "asset:fw-01", "CWE-77", "TA0040"]
+    ctx = local_context(db, seeds, hops=1)
+    touched = {u for f in ctx.facts for u in f.uids}
+    assert set(seeds) <= touched
+    p = connection_paths(db, "asset:fw-01", "CWE-77")
+    assert [f.uids for f in p[0]] == [
+        ("asset:fw-01", "cpe:paloaltonetworks:pan-os"),
+        ("CVE-2024-3400", "cpe:paloaltonetworks:pan-os"),
+        ("CVE-2024-3400", "CWE-77"),
+    ]
+
+
+def test_local_context_hops_clamp(db, small_graph):
+    assert local_context(db, ["G0001"], hops=0) == local_context(db, ["G0001"], hops=1)
+    with pytest.raises(TypeError):
+        local_context(db, ["G0001"], hops="2")
+    with pytest.raises(TypeError):
+        local_context(db, ["G0001"], hops=1.5)
+
+
+# --- fix round 1: path search excludes lexical/community nodes inside the search ------------
+
+_PROPS = "{sources: ['derived'], authoritative: true, confidence: 1.0, support_count: 1}"
+
+
+def test_paths_only_via_chunk_or_community_is_empty(db, small_graph):
+    db.run(
+        "CREATE (a:Technique {uid: 'T9001', name: 'chunk only'}), "
+        "(b:Technique {uid: 'T9002', name: 'community only'}) WITH a, b "
+        "MATCH (c:Chunk {uid: 'doc:AA24-193A#0'}), (k:Community {uid: 'c:0:1'}) "
+        f"CREATE (c)-[:MENTIONS {_PROPS}]->(a), (b)-[:IN_COMMUNITY {_PROPS}]->(k)"
+    )
+    assert connection_paths(db, "T9001", "G0001") == []  # only G0001<-MENTIONS-chunk
+    assert connection_paths(db, "T9002", "G0001") == []  # only via Community c:0:1
+
+
+def test_paths_take_longer_entity_route_over_short_chunk_route(db, small_graph):
+    # chunk route T9003<-#1->G0002 has 2 hops; entity route T9003-TA0040-T1486-G0002 has 3
+    db.run(
+        "CREATE (t:Technique {uid: 'T9003', name: 'detour'}) WITH t "
+        "MATCH (c:Chunk {uid: 'doc:AA24-193A#1'}), (ta:Tactic {uid: 'TA0040'}) "
+        f"CREATE (c)-[:MENTIONS {_PROPS}]->(t), (t)-[:IN_TACTIC {_PROPS}]->(ta)"
+    )
+    p = connection_paths(db, "T9003", "G0002", limit=10)
+    assert [[f.uids for f in path] for path in p] == [
+        [("T9003", "TA0040"), ("T1486", "TA0040"), ("G0002", "T1486")]
+    ]
+    assert connection_paths(db, "T9003", "G0002", max_hops=2) == []
+
+
+# --- fix round 1: PPR scope and self-healing projection ---------------------------------
+
+
+def test_ppr_out_of_scope_seed_is_ignored(db, small_graph):
+    assert personalized_pagerank(db, ["asset:fw-01"], target_labels=["Mitigation"]) == []
+    with_asset = personalized_pagerank(db, ["asset:fw-01", "G0001"], target_labels=["Mitigation"])
+    assert with_asset == personalized_pagerank(db, ["G0001"], target_labels=["Mitigation"])
+
+
+def test_ppr_rebuilds_stale_projection(db, small_graph):
+    personalized_pagerank(db, ["G0001"], target_labels=["Mitigation"])
+    assert _exists(db)
+    db.run(
+        "CREATE (a:ThreatActor {uid: 'G0099', name: 'New Actor'}) WITH a "
+        "MATCH (t:Technique {uid: 'T1078'}) "
+        "CREATE (a)-[:USES {sources: ['attack'], authoritative: true, confidence: 1.0, "
+        "support_count: 1}]->(t)"
+    )
+    r = personalized_pagerank(db, ["G0099"], target_labels=["Mitigation"], k=5)
+    assert {u for u, _ in r} >= {"M1026", "M1032"}  # T1078's mitigations
+    assert _exists(db)
+
+
+def test_ppr_other_client_errors_propagate(db, small_graph, monkeypatch):
+    from neo4j.exceptions import ClientError
+
+    from src.retrieve import ppr
+
+    def boom(*a, **k):
+        raise ClientError("some other failure")
+
+    personalized_pagerank(db, ["G0001"], target_labels=["Mitigation"])
+    monkeypatch.setattr(db, "run", boom)
+    monkeypatch.setattr(ppr, "ensure_ppr_projection", lambda db: True)
+    with pytest.raises(ClientError):
+        personalized_pagerank(db, ["G0001"], target_labels=["Mitigation"])
+
+
+# --- fix round 1: template minors --------------------------------------------------------
+
+
+def test_actor_profile_countries_distinct(db, small_graph):
+    db.run(
+        "MATCH (a:ThreatActor {uid: 'G0001'}), (c:Country {uid: 'country:US'}) "
+        "CREATE (a)-[:TARGETS {sources: ['llm'], authoritative: false, confidence: 0.5, "
+        "support_count: 1}]->(c)"
+    )
+    assert len(actor_profile(db, "G0001")["countries"]) == 2
+
+
+def test_template_fact_scores_normalised(db, small_graph):
+    facts = rows_to_facts("exposure", exposure(db))
+    n = len(facts)
+    assert [f.score for f in facts] == pytest.approx([1 - i / n for i in range(n)])
+    assert all(0 < f.score <= 1 for f in facts)

@@ -41,7 +41,7 @@ MATCH (a:ThreatActor {uid: $uid})
 RETURN {uid: a.uid, name: a.name} AS actor,
        coalesce(a.aliases, []) AS aliases,
        COLLECT { MATCH (a)-[r:ORIGINATES_FROM|TARGETS]->(c:Country)
-                 RETURN {uid: c.uid, name: c.name, relation: type(r)} } AS countries,
+                 RETURN DISTINCT {uid: c.uid, name: c.name, relation: type(r)} } AS countries,
        COLLECT { MATCH (a)-[:TARGETS]->(s:Sector)
                  RETURN DISTINCT {uid: s.uid, name: s.name} } AS sectors,
        COLLECT { MATCH (a)-[:USES]->(t:Technique)
@@ -164,12 +164,12 @@ def mitigation_coverage(db: GraphDB, technique_uids: list[str], top_n: int = 10)
     return out
 
 
-# Row keys whose string values (or string list items) are node uids.
+# Template row keys whose plain string values (or string list items) are node uids.
+# Values that are ``{uid, name}`` dicts (actor_profile) are recognised by shape instead.
 _UID_KEYS = frozenset(
     {
-        "asset", "product", "cve", "actor", "actors", "technique", "techniques",
-        "mitigation", "mitigations", "covers", "countries", "sectors", "software",
-        "cves", "campaigns", "documents",
+        "asset", "product", "cve", "actors", "technique", "techniques",
+        "mitigation", "mitigations", "covers",
     }
 )  # fmt: skip
 
@@ -192,7 +192,8 @@ def _render(value: object, key: str, uids: list[str]) -> str:
 
 
 def rows_to_facts(name: str, rows: list[dict]) -> list[Fact]:
-    """One ``Fact`` per template row, in row order (score ``len(rows) - i``).
+    """One ``Fact`` per template row, in row order. Scores are normalised to (0, 1] so
+    they fuse fairly with edge-fact scores: row ``i`` of ``n`` scores ``1 - i / n``.
 
     ``text`` is ``"<name>: key=value; ..."`` over the non-empty values, nodes rendered as
     ``Name (uid)``; ``uids`` collects every node uid in the row. ``source`` is
@@ -213,7 +214,7 @@ def rows_to_facts(name: str, rows: list[dict]) -> list[Fact]:
                 uids=tuple(dict.fromkeys(uids)),
                 source=f"template:{name}",
                 authoritative=False,
-                score=float(n - i),
+                score=1.0 - i / n,
             )
         )
     return facts

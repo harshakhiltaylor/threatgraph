@@ -74,12 +74,13 @@ def small_graph(db):
     """``tests/fixtures/graph_small.cypher`` loaded on a fresh schema (dim 32) with
     ``HashEmbedder(32)`` embeddings on every vector label. Shared by Tasks 21, 22, 26+.
 
-    The stale ``tg_ppr`` GDS projection from an earlier test is dropped first."""
+    The ``tg_ppr`` GDS projection is dropped in setup (the db wipe leaves GDS graphs
+    alone) and again in teardown."""
     from types import SimpleNamespace
 
     from src.embed import HashEmbedder
     from src.graph.embeddings import embed_nodes
-    from src.retrieve.ppr import drop_projection
+    from src.graph.projections import drop_projection
     from src.schema import VECTOR_LABELS, apply_schema
 
     drop_projection(db)
@@ -87,7 +88,7 @@ def small_graph(db):
     for stmt in _cypher_statements(FIXTURES / "graph_small.cypher"):
         db.run(stmt.rstrip(";"))
     embed_nodes(db, HashEmbedder(32), list(VECTOR_LABELS))
-    return SimpleNamespace(
+    yield SimpleNamespace(
         actor="G0001",  # APT29 / Cozy Bear
         actor2="G0002",  # FIN7
         actors=["G0001", "G0002"],
@@ -104,6 +105,7 @@ def small_graph(db):
         chunks=["doc:AA24-193A#0", "doc:AA24-193A#1"],
         community="c:0:1",
     )
+    drop_projection(db)
 
 
 def _clean_tg_env(monkeypatch) -> None:
