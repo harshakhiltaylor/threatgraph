@@ -13,7 +13,9 @@ from rich.logging import RichHandler
 from rich.table import Table
 
 from src.config import get_settings
+from src.corpus.chunk import run_corpus
 from src.db import GraphDB
+from src.embed import get_embedder
 from src.ingest.download import SOURCES, download_source
 from src.ingest.pipeline import (
     OFFLINE_FILES,
@@ -91,6 +93,38 @@ def ingest(
         db.close()
     console.print(_table("Ingested", counts))
     console.print(f"ingest finished in {time.perf_counter() - t0:.1f}s")
+
+
+@app.command()
+def corpus(
+    max_n: Annotated[
+        int | None, typer.Option("--max", help="Max advisories (default: settings.max_advisories).")
+    ] = None,
+    fake_embed: Annotated[
+        bool,
+        typer.Option(
+            "--fake-embed",
+            help="Use the 32-dim hash embedder; only valid on a DB whose vector indexes are dim 32.",
+        ),
+    ] = False,
+) -> None:
+    """Fetch CISA advisories, build the lexical graph, save gold, embed nodes."""
+    s = get_settings()
+    db = GraphDB.from_settings(s)
+    t0 = time.perf_counter()
+    try:
+        res = run_corpus(s, db, get_embedder(s, fake=fake_embed), max_n=max_n)
+    finally:
+        db.close()
+    t = Table(title="Corpus")
+    t.add_column("metric")
+    t.add_column("count", justify="right")
+    for k in ("documents", "chunks", "mentions", "skipped"):
+        t.add_row(k, f"{res[k]:,}")
+    for label, n in res["embedded"].items():
+        t.add_row(f"embedded {label}", f"{n:,}")
+    console.print(t)
+    console.print(f"corpus finished in {time.perf_counter() - t0:.1f}s")
 
 
 @app.command()
