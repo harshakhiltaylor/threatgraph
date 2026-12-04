@@ -266,3 +266,39 @@ def test_pick_describes_most_mentions_then_smallest_uid():
     assert pick_describes(counts) == ("Campaign", "C0024")
     assert pick_describes({("ThreatActor", "G0016"): 2, ("Campaign", "C0024"): 1}) == ("ThreatActor", "G0016")
     assert pick_describes({}) is None
+
+
+# --- review fix round 1 ---
+
+
+def test_set_prf_empty_vs_empty_is_perfect():
+    p = set_prf(set(), set())
+    assert (p.precision, p.recall, p.f1) == (1.0, 1.0, 1.0)
+
+
+def test_set_prf_pred_without_gold_has_zero_precision():
+    p = set_prf({"a"}, set())
+    assert p.precision == 0.0 and p.fp == 1 and p.f1 == 0.0
+
+
+def test_new_resolution_with_existing_uid_only_appends_description(chunk_fixture):
+    e = ex([ent("Raspberry Robin", "Malware", "a worm"), ent("PowerShell", "Tool", "shell")])
+    b = extraction_batch(
+        chunk_fixture,
+        e,
+        fake_resolve,
+        [],
+        technique_names=frozenset({"powershell"}),
+        exists=lambda label, uid: uid in {"sw:raspberry-robin", "sw:powershell"},
+    )
+    nodes = nodes_by_uid(b)
+    assert nodes["sw:raspberry-robin"].props == {"reported_descriptions": ["a worm"]}
+    # an existing node is never skipped as a technique-named tool
+    assert nodes["sw:powershell"].props == {"reported_descriptions": ["shell"]}
+
+
+def test_sector_other_is_seeded_with_a_name():
+    from src.ingest.pipeline import reference_nodes
+
+    rows = {n.uid: n for n in reference_nodes().nodes}
+    assert rows["sector:other"].props == {"name": "Other"}

@@ -225,3 +225,55 @@ def test_stats_aggregate_and_glean_failed(make_fake_llm, chunk_fixture, settings
 def test_prompt_endpoint_rule_and_size():
     assert "ENDPOINT RULE" in EXTRACT_SYSTEM and "150 characters" in EXTRACT_SYSTEM
     assert len(EXTRACT_SYSTEM) < 6000
+
+
+# --- defender / author deny-list (review fix round 1) ---
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["CISA", "the CISA red team", "FBI", "NSA", "MS-ISAC", "EI-ISAC", "NCSC-NZ", "ASD's ACSC",
+     "CERT/CC", "JPCERT/CC", "U.S. Government", "the authoring agencies", "partner agencies",
+     "federal agencies", "The authoring organizations", "blue team", "NIS"],
+)
+def test_is_defender_true(name):
+    from src.extract.extractor import is_defender
+
+    assert is_defender(name)
+
+
+@pytest.mark.parametrize(
+    "name", ["APT29", "Cozy Bear", "Lazarus Group", "Volt Typhoon", "NISOS", "Sandworm Team", "CL0P"]
+)
+def test_is_defender_false(name):
+    from src.extract.extractor import is_defender
+
+    assert not is_defender(name)
+
+
+def test_filter_drops_defender_actors_relations_behaviors():
+    text = "CISA red team compromised the domain. APT29 targets the energy sector."
+    ex = ChunkExtraction(
+        entities=[
+            ExtractedEntity(name="CISA red team", type="ThreatActor", description="assessors"),
+            ExtractedEntity(name="NCSC-NZ", type="Campaign", description=""),
+            ExtractedEntity(name="APT29", type="ThreatActor", description=""),
+            ExtractedEntity(name="energy", type="Sector", description=""),
+        ],
+        relations=[
+            ExtractedRelation(source="CISA red team", type="TARGETS", target="energy",
+                              evidence="CISA red team compromised the domain", confidence="high"),
+            ExtractedRelation(source="APT29", type="TARGETS", target="energy",
+                              evidence="APT29 targets the energy sector", confidence="high"),
+        ],
+        behaviors=[
+            ExtractedBehavior(actor_or_software="CISA red team", behavior="compromised the domain",
+                              evidence="compromised the domain"),
+        ],
+    )
+    st = ExtractionStats()
+    out = filter_ungrounded(ex, text, st)
+    assert [e.name for e in out.entities] == ["APT29", "energy"]
+    assert [r.source for r in out.relations] == ["APT29"]
+    assert out.behaviors == []
+    assert st.dropped_defender == 4

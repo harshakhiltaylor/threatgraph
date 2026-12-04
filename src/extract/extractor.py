@@ -26,6 +26,22 @@ GENERIC_ACTOR_TERMS = frozenset(
 )
 _GENERIC_LAST_WORDS = frozenset({"actor", "actors", "hackers", "adversaries", "attackers"})
 
+# Defender / author organisations and roles that must never become a ThreatActor or Campaign.
+# Matched as whole-word sequences of the lowercased alphanumeric words of a name, so
+# "the CISA red team", "NCSC-NZ" and "MS-ISAC" all match. Applied after the LLM cache.
+DEFENDER_TERMS: tuple[tuple[str, ...], ...] = tuple(
+    tuple(t.split())
+    for t in (
+        "cisa", "fbi", "nsa", "ms isac", "ei isac", "ncsc", "asd", "acsc", "cccs", "cse", "bsi",
+        "anssi", "nisc", "jpcert", "kisa", "nis", "cert cc",
+        "cybersecurity and infrastructure security agency", "federal bureau of investigation",
+        "national security agency",
+        "red team", "blue team", "authoring agencies", "partner agencies", "u s government",
+        "federal agencies", "authoring organizations",
+    )
+)  # fmt: skip
+_DEFENDER_TYPES = frozenset({"ThreatActor", "Campaign"})
+
 # relation type -> entity type its target must have (only these may be repaired)
 _REPAIRABLE_TARGET = {
     "EXPLOITS": "Vulnerability",
@@ -52,6 +68,7 @@ class ExtractionStats:
     dropped_generic: int = 0
     repaired_endpoint: int = 0
     glean_failed: int = 0
+    dropped_defender: int = 0
     # writer (per relation / behaviour / entity)
     invalid_pairs: int = 0
     dropped_unresolved: int = 0
@@ -95,6 +112,16 @@ def is_generic_actor(name: str) -> bool:
     return " ".join(words) in GENERIC_ACTOR_TERMS or words[-1] in _GENERIC_LAST_WORDS
 
 
+def is_defender(name: str) -> bool:
+    """True if ``name`` contains a defender/author organisation or role (``DEFENDER_TERMS``)."""
+    words = re.sub(r"[^a-z0-9]+", " ", name.casefold()).split()
+    for term in DEFENDER_TERMS:
+        n = len(term)
+        if any(tuple(words[i : i + n]) == term for i in range(len(words) - n + 1)):
+            return True
+    return False
+
+
 def merge_extractions(a: ChunkExtraction, b: ChunkExtraction) -> ChunkExtraction:
     """Union of two extractions; on a key collision the item from ``a`` wins."""
     ents, rels, behs = {}, {}, {}
@@ -116,13 +143,17 @@ def filter_ungrounded(
     insensitive) span of the chunk or exceeds 300 chars; drop relations whose endpoints are not
     entities or are generic actor phrases. A missing EXPLOITS/ATTRIBUTED_TO/ORIGINATES_FROM target
     that occurs in the chunk is repaired by adding a typed entity. Generic ThreatActor entities
-    are removed."""
+    are removed. Defender/author organisations (``is_defender``) are removed as ThreatActor or
+    Campaign entities, relation endpoints and behaviour actors."""
     st = stats if stats is not None else ExtractionStats()
     text = _norm_text(chunk_text)
     compact = normalize_name(chunk_text)
-    entities = [
-        e for e in ex.entities if not (e.type == "ThreatActor" and is_generic_actor(e.name))
-    ]
+    entities = []
+    for e in ex.entities:
+        if e.type in _DEFENDER_TYPES and is_defender(e.name):
+            st.dropped_defender += 1
+        elif not (e.type == "ThreatActor" and is_generic_actor(e.name)):
+            entities.append(e)
     names = {n for n in (normalize_name(e.name) for e in entities) if n}
 
     def grounded(evidence: str) -> bool | None:
@@ -138,6 +169,9 @@ def filter_ungrounded(
 
     relations = []
     for r in ex.relations:
+        if is_defender(r.source) or is_defender(r.target):
+            st.dropped_defender += 1
+            continue
         if not grounded(r.evidence):
             continue
         if is_generic_actor(r.source) or is_generic_actor(r.target):
@@ -160,10 +194,17 @@ def filter_ungrounded(
                 continue
         relations.append(r)
 
+    behaviors = []
+    for b in ex.behaviors:
+        if is_defender(b.actor_or_software):
+            st.dropped_defender += 1
+        else:
+            behaviors.append(b)
+
     return ChunkExtraction(
         entities=entities,
         relations=relations,
-        behaviors=[b for b in ex.behaviors if grounded(b.evidence)],
+        behaviors=[b for b in behaviors if grounded(b.evidence)],
     )
 
 

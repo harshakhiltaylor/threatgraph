@@ -18,7 +18,7 @@ from src.corpus.chunk import run_corpus
 from src.db import GraphDB
 from src.embed import get_embedder
 from src.extract.models import ChunkExtraction
-from src.extract.pipeline import EVAL_FILE, VARIANTS, run_extraction
+from src.extract.pipeline import EVAL_FILE, VARIANTS, ExtractionAborted, run_extraction
 from src.extract.technique_linker import LinkDecision
 from src.ingest.download import SOURCES, download_source
 from src.ingest.pipeline import (
@@ -144,8 +144,7 @@ def extract(
             "--fake",
             help=(
                 "Smoke test only: a FakeLLM that extracts nothing plus the 32-dim hash embedder. "
-                "Use only on a DB whose vector indexes are dim 32; it still stamps extracted_at, "
-                "so follow it with --redo for a real run."
+                "Refused unless the DB's vector indexes are dim 32; never stamps extracted_at."
             ),
         ),
     ] = False,
@@ -164,7 +163,10 @@ def extract(
     embedder = get_embedder(s, fake=fake)
     db = GraphDB.from_settings(s)
     try:
-        st = run_extraction(s, db, llm, embedder, limit=limit, redo=redo)
+        st = run_extraction(s, db, llm, embedder, limit=limit, redo=redo, mark_done=not fake)
+    except (ExtractionAborted, ValueError) as exc:
+        console.print(f"[red]extraction aborted:[/red] {exc}")
+        raise typer.Exit(1) from exc
     finally:
         db.close()
         if isinstance(llm, OllamaLLM):
@@ -191,6 +193,10 @@ def extract(
     def f(x: float | None) -> str:
         return "-" if x is None else f"{x:.3f}"
 
+    if ev["micro"] is None:
+        console.print("no extracted document with gold techniques to evaluate")
+        console.print(f"extraction finished in {st.seconds:.1f}s")
+        return
     for v in VARIANTS:
         mi, ma = ev["micro"][v], ev["macro"][v]
         e.add_row(

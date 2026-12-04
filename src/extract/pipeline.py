@@ -19,7 +19,7 @@ from src.corpus.chunk import Chunk
 from src.eval.metrics import PRF, prf_from_counts, set_prf
 from src.extract.extractor import ExtractionStats, extract_chunks
 from src.extract.models import ChunkExtraction
-from src.extract.resolver import INDEXED_LABELS, AliasIndex, EntityResolver
+from src.extract.resolver import INDEXED_LABELS, AliasIndex, EntityResolver, Resolution
 from src.extract.technique_linker import LinkedBehavior, TechniqueLinker
 from src.extract.writer import extraction_batch
 from src.graph.embeddings import embed_nodes
@@ -27,6 +27,7 @@ from src.graphmodel import EdgeRow, GraphBatch
 from src.ingest.aliases import normalize_name
 from src.ingest.loader import load_batch
 from src.llm import LLMFailure
+from src.schema import LABELS
 
 if TYPE_CHECKING:
     from src.config import Settings
@@ -46,6 +47,8 @@ SKIP_HEADINGS = re.compile(
     re.IGNORECASE,
 )
 PROGRESS_EVERY = 10
+# Abort after this many failed chunks in a row (Ollama down, OOM...) instead of stamping junk.
+MAX_CONSECUTIVE_FAILURES = 5
 EVAL_FILE = "extraction_eval.json"
 NEW_NODE_EMBED_LABELS = ["ThreatActor", "Software"]
 VARIANTS = ("combined", "regex_only", "llm_only")
@@ -129,6 +132,139 @@ def _write_describes(db: GraphDB, doc_uid: str) -> None:
     if best is not None:
         edge = EdgeRow("DESCRIBES", ("Document", doc_uid), best, "derived")
         load_batch(db, GraphBatch([], [edge]))
+        # derived from LLM MENTIONS, so never authoritative (the loader marks non-llm as true)
+        db.run(
+            "MATCH (:Document {uid: $doc})-[r:DESCRIBES]->() SET r.authoritative = false",
+            doc=doc_uid,
+        )
+
+
+class ExtractionAborted(RuntimeError):
+    """Raised after ``MAX_CONSECUTIVE_FAILURES`` failed chunks in a row."""
+
+
+def check_embedder_dim(db: GraphDB, embedder: Embedder) -> None:
+    """Raise ValueError if the embedder's dimension differs from any vector index in the DB."""
+    dim = getattr(embedder, "dim", None)
+    if dim is None:
+        return
+    rows = db.run("SHOW INDEXES YIELD name, type, options WHERE type = 'VECTOR' RETURN name, options")
+    bad = {
+        r["name"]: d
+        for r in rows
+        if (d := (r["options"] or {}).get("indexConfig", {}).get("vector.dimensions")) is not None
+        and int(d) != int(dim)
+    }
+    if bad:
+        raise ValueError(
+            f"embedder dimension {dim} does not match the vector indexes {bad}; "
+            "refusing to run (a --fake run needs a DB whose vector indexes are dim 32)"
+        )
+
+
+# support_count of an edge carrying llm evidence: one per non-llm source plus one per
+# distinct evidence chunk. Recomputed after every write so a re-write is idempotent.
+_SUPPORT = (
+    "size([s IN r.sources WHERE s <> 'llm']) "
+    "+ CASE WHEN 'llm' IN r.sources THEN size(coalesce(r.evidence, [])) ELSE 0 END"
+)
+_CLEAR_EDGES_Q = f"""
+MATCH (a)-[r]->(b)
+WHERE 'llm' IN r.sources AND any(c IN coalesce(r.evidence, []) WHERE c IN $chunks)
+WITH a, r, b, [c IN r.evidence WHERE NOT c IN $chunks] AS ev
+WITH a, r, b, ev, size(ev) = 0 AS gone
+SET r.evidence = ev,
+    r.sources = CASE WHEN gone THEN [s IN r.sources WHERE s <> 'llm'] ELSE r.sources END,
+    r.evidence_text = CASE WHEN gone THEN null ELSE r.evidence_text END,
+    r.behavior = CASE WHEN gone THEN null ELSE r.behavior END
+WITH a, r, b
+SET r.support_count = {_SUPPORT},
+    r.authoritative = any(s IN r.sources WHERE s <> 'llm')
+WITH a, b, r, size(r.sources) = 0 AS dead
+FOREACH (_ IN CASE WHEN dead THEN [1] ELSE [] END | DELETE r)
+WITH a, b
+UNWIND [a, b] AS n
+WITH DISTINCT n WHERE n.extracted = true
+RETURN labels(n)[0] AS label, n.uid AS uid
+"""
+_RECOUNT_Q = f"""
+MATCH ()-[r]->()
+WHERE 'llm' IN r.sources AND any(c IN coalesce(r.evidence, []) WHERE c IN $chunks)
+SET r.support_count = {_SUPPORT}
+"""
+_OTHER_DESC_Q = """
+MATCH (o:Document) WHERE o.uid <> $doc AND o.llm_descriptions IS NOT NULL
+UNWIND o.llm_descriptions AS e
+WITH e WHERE e IN $entries
+RETURN DISTINCT e
+"""
+_REMOVE_DESC_Q = """
+UNWIND $rows AS row
+MATCH (n:`{label}` {{uid: row.uid}})
+WITH n, [x IN coalesce(n.reported_descriptions, []) WHERE NOT x IN row.descs] AS kept
+SET n.reported_descriptions = CASE WHEN size(kept) = 0 THEN null ELSE kept END
+"""
+_ORPHANS_Q = """
+UNWIND $uids AS u
+MATCH (n:`{label}` {{uid: u}})
+WHERE n.extracted = true AND NOT (n)--()
+WITH n, n.uid AS uid
+DETACH DELETE n
+RETURN uid
+"""
+
+
+def _desc_entries(batch: GraphBatch) -> list[str]:
+    """``[label, uid, description]`` JSON strings: the descriptions a document contributed."""
+    return sorted(
+        {
+            json.dumps([n.label, n.uid, d])
+            for n in batch.nodes
+            for d in n.props.get("reported_descriptions") or []
+        }
+    )
+
+
+def _by_label(pairs) -> dict[str, list]:
+    out: dict[str, list] = {}
+    for label, item in pairs:
+        if label not in LABELS:
+            raise ValueError(f"unknown label: {label!r}")
+        out.setdefault(label, []).append(item)
+    return out
+
+
+def clear_document_llm(db: GraphDB, doc_uid: str, chunk_uids: list[str]) -> set[tuple[str, str]]:
+    """Remove the LLM contribution of a document before it is rewritten.
+
+    Its chunk uids are stripped from the evidence of every llm edge (support_count
+    recomputed); llm-only edges left without evidence are deleted, and an edge that also has
+    other sources loses ``llm`` and its llm props. Descriptions the document added (recorded
+    in ``Document.llm_descriptions``) are removed unless another document recorded the same
+    one. Returns the extracted nodes that were endpoints, to be checked for orphans after
+    the rewrite."""
+    cands = {(r["label"], r["uid"]) for r in db.run(_CLEAR_EDGES_Q, chunks=chunk_uids)}
+    rows = db.run("MATCH (d:Document {uid: $doc}) RETURN d.llm_descriptions AS e", doc=doc_uid)
+    prev = (rows[0]["e"] if rows else None) or []
+    if prev:
+        shared = {r["e"] for r in db.run(_OTHER_DESC_Q, doc=doc_uid, entries=prev)}
+        descs: dict[tuple[str, str], list[str]] = {}
+        for e in prev:
+            if e not in shared:
+                label, uid, d = json.loads(e)
+                descs.setdefault((label, uid), []).append(d)
+        grouped = _by_label((lab, {"uid": uid, "descs": ds}) for (lab, uid), ds in descs.items())
+        for label, part in grouped.items():
+            db.run(_REMOVE_DESC_Q.format(label=label), rows=part)
+    return cands
+
+
+def delete_orphans(db: GraphDB, cands: set[tuple[str, str]]) -> set[tuple[str, str]]:
+    """Delete extracted nodes among ``cands`` that have no relationship left."""
+    gone: set[tuple[str, str]] = set()
+    for label, uids in _by_label(sorted(cands)).items():
+        gone.update((label, r["uid"]) for r in db.run(_ORPHANS_Q.format(label=label), uids=uids))
+    return gone
 
 
 def _prf_dict(p: PRF, recall_nonliteral: float | None) -> dict:
@@ -162,7 +298,8 @@ def evaluate(
             totals[v].update(tp=p.tp, fp=p.fp, fn=p.fn, nl_tp=nl_tp, nl=len(nonlit))
         per_doc[_doc_id(r["uid"])] = entry
 
-    micro, macro = {}, {}
+    micro: dict | None = {}
+    macro: dict | None = {}
     for v in VARIANTS:
         t = totals[v]
         micro[v] = _prf_dict(
@@ -180,6 +317,8 @@ def evaluate(
             "f1": mean([e["f1"] for e in entries]),
             "recall_nonliteral": mean(nls),
         }
+    if not per_doc:  # nothing evaluated: no averages rather than a vacuous 1.0
+        micro, macro = None, None
     out = {
         "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "model": settings.model_for("extract"),
@@ -220,13 +359,20 @@ def run_extraction(
     doc_uids: list[str] | None = None,
     limit: int | None = None,
     redo: bool = False,
+    mark_done: bool = True,
 ) -> ExtractionStats:
     """Extract, resolve, link and write one document at a time.
 
     ``limit`` counts documents. Documents with gold come first (newest first), then the rest.
     Documents with ``extracted_at`` are skipped unless ``doc_uids`` names them or ``redo``.
-    A failed chunk (``LLMFailure``) is counted in ``stats.failed`` and the run continues.
+    Before a document is written its previous LLM contribution is removed, so a redo or a
+    retry replaces rather than adds. A failed chunk (``LLMFailure``) is counted in
+    ``stats.failed`` and the run continues, but its document is not stamped: it gets
+    ``extraction_failed_chunks`` instead, so the next plain run retries it.
+    ``MAX_CONSECUTIVE_FAILURES`` failures in a row raise ``ExtractionAborted``.
+    ``mark_done=False`` (smoke runs) leaves ``extracted_at`` untouched.
     """
+    check_embedder_dim(db, embedder)
     st = ExtractionStats()
     t_start = time.perf_counter()
     docs = db.run(_DOCS_Q)
@@ -273,11 +419,22 @@ def run_extraction(
         for r in db.run("MATCH (t:Technique) RETURN t.name AS name")
         if (k := normalize_name(r["name"] or ""))
     )
+    deleted: set[tuple[str, str]] = set()  # extracted nodes deleted as orphans in this run
 
-    done = 0
+    def exists(label: str, uid: str) -> bool:
+        return index.has(label, uid) and (label, uid) not in deleted
+
+    def resolve(name: str, typ: str, description: str) -> Resolution | None:
+        res = resolver.resolve(name, typ, description)
+        if res is not None and res.method not in ("new", "fixed") and (res.label, res.uid) in deleted:
+            return Resolution(res.uid, res.label, "new", 0.0)  # recreate it with its name
+        return res
+
+    done = consecutive = 0
     for d, todo in plan:
         title = d["title"] or ""
         results: dict[str, ChunkExtraction] = {}
+        failed: list[str] = []
         for c in todo:
             t0 = time.perf_counter()
             r = extract_chunks(llm, [(c, title)], settings, stats=st)[c.uid]
@@ -286,8 +443,16 @@ def run_extraction(
             if isinstance(r, LLMFailure):
                 st.failed += 1
                 st.failed_reasons[r.reason] += 1
+                failed.append(c.uid)
+                consecutive += 1
                 log.warning("chunk %s failed: %s", c.uid, r)
+                if consecutive >= MAX_CONSECUTIVE_FAILURES:
+                    raise ExtractionAborted(
+                        f"{consecutive} consecutive chunk failures (last {c.uid}: {r}); "
+                        "is Ollama running? Finished documents are stamped; re-run to resume."
+                    )
             else:
+                consecutive = 0
                 st.chunks_ok += 1
                 results[c.uid] = r
             if done % PROGRESS_EVERY == 0 or done == st.chunks_total:
@@ -319,20 +484,35 @@ def run_extraction(
             predicted.update(t for lb in linked for t in lb.technique_uids)
             batch.extend(
                 extraction_batch(
-                    c, ex, resolver.resolve, linked, stats=st, technique_names=tech_names
+                    c, ex, resolve, linked, stats=st, technique_names=tech_names, exists=exists
                 )
             )
+        chunk_uids = [c.uid for c in chunks[d["uid"]]]
+        cands = clear_document_llm(db, d["uid"], chunk_uids)
         load_batch(db, batch)
         for n in batch.nodes:  # later documents resolve to nodes created here
-            if n.props.get("extracted") and n.label in INDEXED_LABELS and not index.has(n.label, n.uid):
-                index.add(n.label, n.uid, n.props.get("name", ""))
+            if n.props.get("extracted") and n.label in INDEXED_LABELS:
+                deleted.discard((n.label, n.uid))
+                if not index.has(n.label, n.uid):
+                    index.add(n.label, n.uid, n.props.get("name", ""))
+        db.run(_RECOUNT_Q, chunks=chunk_uids)
         _write_describes(db, d["uid"])
+        deleted |= delete_orphans(db, cands)
         db.run(
-            "MATCH (d:Document {uid: $uid}) SET d.extracted_at = $ts, d.llm_techniques = $techs",
+            "MATCH (d:Document {uid: $uid}) "
+            "SET d.llm_techniques = $techs, d.llm_descriptions = $descs, "
+            "    d.extraction_failed_chunks = $failed, "
+            "    d.extracted_at = CASE WHEN NOT $mark THEN d.extracted_at "
+            "        WHEN $failed IS NULL THEN $ts ELSE null END",
             uid=d["uid"],
-            ts=datetime.now(UTC).isoformat(timespec="seconds"),
             techs=sorted(predicted),
+            descs=_desc_entries(batch),
+            failed=failed or None,
+            mark=mark_done,
+            ts=datetime.now(UTC).isoformat(timespec="seconds"),
         )
+        if failed:
+            log.warning("%s: %d chunk(s) failed; not stamped, retried next run", d["uid"], len(failed))
         st.docs += 1
 
     embed_nodes(db, embedder, NEW_NODE_EMBED_LABELS, only_missing=True)

@@ -1,7 +1,8 @@
 """Turn one chunk's filtered extraction into a ``GraphBatch`` of LLM-sourced rows.
 
-Nodes: a ``new`` resolution creates the node (``extracted=True``, ``name``, ``kind`` for
-Software, ``reported_descriptions``). Any other resolution only appends its description to
+Nodes: a ``new`` resolution whose uid is not yet in the graph creates the node
+(``extracted=True``, ``name``, ``kind`` for Software, ``reported_descriptions``). Any other
+resolution only appends its description to
 ``reported_descriptions`` (the loader unions that list), so authoritative props are never
 touched. A ``fixed`` resolution (Sector/Country) emits a bare row; MERGE keeps it idempotent.
 
@@ -38,13 +39,18 @@ VALID_PAIRS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
 _BEHAVIOR_TYPES = ("ThreatActor", "Tool", "Campaign")
 
 Resolve = Callable[[str, str, str], Resolution | None]
+Exists = Callable[[str, str], bool]
 
 
-def _node_row(e: ExtractedEntity, res: Resolution) -> NodeRow | None:
+def _never(label: str, uid: str) -> bool:
+    return False
+
+
+def _node_row(e: ExtractedEntity, res: Resolution, is_new: bool) -> NodeRow | None:
     desc = e.description.strip()
     if res.method == "fixed":
         return NodeRow(res.label, res.uid, {})
-    if res.method == "new":
+    if is_new:
         props: dict = {"extracted": True, "name": e.name.strip()}
         if res.label == "Software":
             props["kind"] = "malware" if e.type == "Malware" else "tool"
@@ -77,9 +83,14 @@ def extraction_batch(
     *,
     stats: ExtractionStats | None = None,
     technique_names: frozenset[str] = frozenset(),
+    exists: Exists = _never,
 ) -> GraphBatch:
     """``technique_names``: normalised Technique names; a Malware/Tool that resolves ``new``
-    under such a name (e.g. "PowerShell") is a technique, not software, and is skipped."""
+    under such a name (e.g. "PowerShell") is a technique, not software, and is skipped.
+
+    ``exists(label, uid)``: True if the node is already in the graph. A ``new`` resolution
+    whose uid already exists (a slug collision, or a node created earlier in the run) is
+    treated as existing: only its description is appended, never ``extracted/name/kind``."""
     st = stats if stats is not None else ExtractionStats()
     b = GraphBatch()
     ev = (chunk.uid,)
@@ -91,10 +102,11 @@ def extraction_batch(
         if res is None:
             continue
         key = normalize_name(e.name)
-        if res.method == "new" and res.label == "Software" and key in technique_names:
+        is_new = res.method == "new" and not exists(res.label, res.uid)
+        if is_new and res.label == "Software" and key in technique_names:
             st.skipped_technique_named_tool += 1
             continue
-        row = _node_row(e, res)
+        row = _node_row(e, res, is_new)
         if row is not None:
             b.nodes.append(row)
         resolved = by_name.setdefault(key, [])
