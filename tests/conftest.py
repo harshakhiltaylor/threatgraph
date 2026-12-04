@@ -54,6 +54,12 @@ def settings(monkeypatch):
 
 
 @pytest.fixture
+def tmp_settings(monkeypatch, tmp_path):
+    _clean_tg_env(monkeypatch)
+    return Settings(_env_file=None, neo4j_password="pw", data_dir=tmp_path / "data")
+
+
+@pytest.fixture
 def db_settings(monkeypatch, _neo4j_creds):
     _clean_tg_env(monkeypatch)
     uri, user, password = _neo4j_creds
