@@ -1,4 +1,7 @@
+import re
+
 import pytest
+from pydantic import ValidationError
 
 from src.extract.resolver import Resolution
 from src.llm import LLMFailure
@@ -194,3 +197,58 @@ def test_remapped_missing_goes_to_unknown(make_fx):
 def test_single_existence_query(fx):
     analyze("T1086 and CVE-2023-42793 and CVE-1999-99999", **fx)
     assert len(fx["db"].queries) == 1
+
+
+def test_id_lookup_with_failed_remap_and_unknown(make_fx):
+    fx = make_fx(D())
+    fx["revoked"] = {"T1086": "T1059.999"}
+    assert analyze("What is T1086?", **fx).qtype == QType.ID_LOOKUP
+    assert analyze("What is CVE-1999-99999?", **fx).qtype == QType.ID_LOOKUP
+
+
+def test_years_ignore_id_digits(fx):
+    assert analyze("What is CVE-2023-42793?", **fx).years == []
+    assert analyze("attacks in 2023 using CVE-2021-44228", **fx).years == [2023]
+
+
+@pytest.mark.parametrize(
+    ("q", "expected"),
+    [
+        ("Are we exposed to Volt Typhoon?", True),
+        ("attacks on US hospitals", False),
+        ("tell us about APT29", False),
+        ("usage of tools", False),
+    ],
+)
+def test_exposure_regex(fx, q, expected):
+    assert (analyze(q, **fx).qtype == QType.EXPOSURE) is expected
+
+
+def test_word_boundary_12_vs_13(fx):
+    # T1059.001 is two \w+ tokens ("T1059", "001")
+    q12 = "what is T1059.001 and how does it work in practice for"
+    assert len(re.findall(r"\w+", q12)) == 12
+    assert analyze(q12, **fx).qtype == QType.ID_LOOKUP
+    assert analyze(q12 + " x", **fx).qtype == QType.PROFILE
+
+
+def test_revoked_chain(make_fx):
+    fx = make_fx(D())
+    fx["revoked"] = {"T1086": "T1087", "T1087": "T1059.001"}
+    a = analyze("What is T1086?", **fx)
+    assert a.remapped == {"T1086": "T1059.001"}
+    assert a.ids == {"T1059.001"}
+
+
+def test_validation_error_fallback(make_fx):
+    try:
+        RouterDecision.model_validate({"qtype": "bogus"})
+    except ValidationError as e:
+        err = e
+    a = analyze("Tell me about stuff", **make_fx(err))
+    assert a.qtype == QType.GLOBAL and a.router_failed
+
+
+def test_router_failed_flag(make_fx, fx):
+    assert analyze("hi", **fx).router_failed is False
+    assert analyze("hi", **make_fx(LLMFailure("timeout"))).router_failed is True

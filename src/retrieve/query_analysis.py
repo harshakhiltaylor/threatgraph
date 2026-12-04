@@ -19,17 +19,6 @@ from src.llm import LLMFailure
 
 log = logging.getLogger(__name__)
 
-KIND_TO_LABEL = {
-    "technique": "Technique",
-    "tactic": "Tactic",
-    "group": "ThreatActor",
-    "software": "Software",
-    "mitigation": "Mitigation",
-    "campaign": "Campaign",
-    "cve": "Vulnerability",
-    "cwe": "Weakness",
-    "capec": "AttackPattern",
-}
 MENTION_TYPES = (
     "ThreatActor", "Malware", "Tool", "Campaign", "Vulnerability", "Product", "Sector", "Country",
 )  # fmt: skip
@@ -77,6 +66,7 @@ class QueryAnalysis(BaseModel):
     years: list[int] = Field(default_factory=list)
     sector: str | None = None
     platform: str | None = None
+    router_failed: bool = False
 
 
 ROUTER_SYSTEM = f"""You route questions for a cyber threat intelligence knowledge graph.
@@ -98,10 +88,12 @@ mentions: named entities in the question, each with type one of {", ".join(MENTI
 Do not list raw IDs as mentions. years: years the question refers to. sector: an industry
 sector if named, else null. platform: an OS or platform if named, else null."""
 
-_EXPOSURE_RE = re.compile(r"\b(we|our|us|exposed|exposure)\b", re.IGNORECASE)
+# Deviation from the plan: bare "us" is dropped from the rule. It matches the pronoun
+# ("tell us about APT29") and the country ("attacks on US hospitals") far too often.
+_EXPOSURE_RE = re.compile(r"\b(we|our|exposed|exposure)\b", re.IGNORECASE)
 _CONNECTION_RE = re.compile(r"connect|link|relat", re.IGNORECASE)
 _YEAR_RE = re.compile(r"(?<!\d)(\d{4})(?!\d)")
-_TAG_RE = re.compile(r"</?\s*question\s*>", re.IGNORECASE)
+_TAG_RE = re.compile(r"<\s*/?\s*question\s*>", re.IGNORECASE)
 _NAME_QUERY = (
     "MATCH (n) WHERE n.uid IN $uids "
     "RETURN n.uid AS uid, n.name AS name, head(labels(n)) AS label"
@@ -144,6 +136,7 @@ def analyze(question, *, db, resolver, llm, settings, revoked) -> QueryAnalysis:
     seen_m: set[str] = set()
     for m in decision.mentions if decision else []:
         if m.type not in MENTION_TYPES:
+            log.debug("dropping mention %r with unknown type %r", m.name, m.type)
             continue
         res = resolver.resolve(m.name, m.type)
         if res is None or res.method == "new" or res.uid in seen_m:
@@ -179,7 +172,7 @@ def analyze(question, *, db, resolver, llm, settings, revoked) -> QueryAnalysis:
         else:
             unknown.add(u)
             unknown.add(t)
-    id_count = len(ids | unknown)
+    id_count = len(ordered)  # distinct IDs the user typed
     for uid, label, name, method in mention_ents:
         if uid in seen_e:
             continue
@@ -213,7 +206,10 @@ def analyze(question, *, db, resolver, llm, settings, revoked) -> QueryAnalysis:
         qtype = QType.CONNECTION
 
     years = {y for y in (decision.years if decision else []) if 1990 <= y <= 2100}
-    years |= {int(y) for y in _YEAR_RE.findall(question) if 1990 <= int(y) <= 2100}
+    no_ids = question
+    for u in ordered:
+        no_ids = re.sub(re.escape(u), " ", no_ids, flags=re.IGNORECASE)
+    years |= {int(y) for y in _YEAR_RE.findall(no_ids) if 1990 <= int(y) <= 2100}
     return QueryAnalysis(
         question=question,
         qtype=qtype,
@@ -224,4 +220,5 @@ def analyze(question, *, db, resolver, llm, settings, revoked) -> QueryAnalysis:
         years=sorted(years),
         sector=sector,
         platform=decision.platform if decision else None,
+        router_failed=decision is None,
     )
