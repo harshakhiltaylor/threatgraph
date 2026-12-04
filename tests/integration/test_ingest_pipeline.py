@@ -102,6 +102,28 @@ def test_inventory_written(db, tmp_settings, fixture_paths):
     assert revoked == {"T1086": "T1059.001"}
 
 
+def test_inventory_regenerated_when_products_change(db, tmp_settings, fixture_paths, tmp_path):
+    run_ingest(tmp_settings, db, offline_paths=fixture_paths)
+    kev = json.loads(fixture_paths["kev"].read_text())
+    for i in range(5):
+        kev["vulnerabilities"].append(
+            {"cveID": f"CVE-2099-000{i}", "vendorProject": f"Acme{i}", "product": f"Widget{i}"}
+        )
+    changed = tmp_path / "kev_changed.json"
+    changed.write_text(json.dumps(kev))
+    run_ingest(tmp_settings, db, offline_paths={**fixture_paths, "kev": changed})
+
+    with (tmp_settings.data_dir / "processed" / "inventory.csv").open(newline="") as f:
+        csv_pairs = sorted((r["hostname"], r["product_uid"]) for r in csv.DictReader(f))
+    graph_pairs = sorted(
+        (r["h"], r["p"])
+        for r in db.run("MATCH (a:Asset)-[:RUNS]->(p:Product) RETURN a.hostname AS h, p.uid AS p")
+    )
+    assert len(csv_pairs) == 60
+    assert graph_pairs == csv_pairs
+    assert db.run("MATCH (a:Asset) RETURN count(a) AS c")[0]["c"] == 60
+
+
 def test_revoked_capec_target_remapped(db, tmp_settings, fixture_paths):
     paths = {**fixture_paths, "capec": fixture_paths["cve"] / "capec_revoked.xml"}
     run_ingest(tmp_settings, db, offline_paths=paths)

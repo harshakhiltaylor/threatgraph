@@ -250,6 +250,10 @@ def run_ingest(
         products.append(p)
     if products:
         inv, rows = generate_inventory(products)
+        # The seeded draw depends on the Product list, so a changed list reassigns
+        # products and even hostnames. MERGE alone would keep stale assets and RUNS
+        # edges (phantom exposure paths); replace the synthetic inventory wholesale.
+        db.run("MATCH (a:Asset) WHERE a.synthetic = true DETACH DELETE a")
         load(inv)
         out = settings.data_dir / "processed" / "inventory.csv"
         out.parent.mkdir(parents=True, exist_ok=True)
