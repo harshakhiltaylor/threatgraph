@@ -21,6 +21,7 @@ import logging
 from collections import Counter
 from pathlib import Path
 from typing import TYPE_CHECKING
+from urllib.parse import urlparse
 
 import pycountry
 
@@ -31,6 +32,7 @@ from src.ingest.ctid import parse_ctid_kev
 from src.ingest.cve import parse_cve_record
 from src.ingest.cwe_capec import parse_capec, parse_cwe, unmapped_ids
 from src.ingest.download import (
+    SOURCES,
     download_source,
     fetch_cve_records,
     fetch_epss,
@@ -101,9 +103,13 @@ def _source(name: str, settings: Settings, offline: dict[str, Path] | None) -> P
             log.warning("offline: no path for %r; stage skipped", name)
         return path
     try:
-        return latest_raw(name, settings)
+        path = latest_raw(name, settings)
     except FileNotFoundError:
         return download_source(name, settings)
+    # Cached files are named from the SOURCES URL; the ATT&CK name carries its version,
+    # so a cache of another version (or a stale URL) is not reused.
+    expected = Path(urlparse(SOURCES[name].format(version=settings.attack_version)).path).name
+    return path if path.name == expected else download_source(name, settings)
 
 
 def _cve_paths(ids: list[str], settings: Settings, offline: dict[str, Path] | None) -> dict[str, Path]:
