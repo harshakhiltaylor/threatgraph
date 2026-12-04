@@ -35,10 +35,10 @@ def db(_neo4j_creds):
 
 def _wipe(database: GraphDB) -> None:
     database.run("MATCH (n) DETACH DELETE n")
-    for row in database.run("SHOW INDEXES YIELD name, type WHERE type <> 'LOOKUP' RETURN name"):
-        database.run(f"DROP INDEX `{row['name']}` IF EXISTS")
     for row in database.run("SHOW CONSTRAINTS YIELD name RETURN name"):
         database.run(f"DROP CONSTRAINT `{row['name']}` IF EXISTS")
+    for row in database.run("SHOW INDEXES YIELD name, type WHERE type <> 'LOOKUP' RETURN name"):
+        database.run(f"DROP INDEX `{row['name']}` IF EXISTS")
 
 
 @pytest.fixture
