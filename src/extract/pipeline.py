@@ -50,12 +50,15 @@ PROGRESS_EVERY = 10
 # Abort after this many transport failures in a row (Ollama down, OOM...). Content failures
 # (invalid_json, HTTP 4xx such as a context overflow) fail only their chunk.
 MAX_CONSECUTIVE_FAILURES = 5
-_CLIENT_ERROR = re.compile(r"^HTTP 4\d\d\b")
+# HTTP 4xx is a content error (e.g. context overflow), except 404: the model is not pulled
+# or the endpoint is wrong, which fails every chunk of the run.
+_CLIENT_ERROR = re.compile(r"^HTTP 4(?!04)\d\d\b")
 
 
 def is_transport_failure(f: LLMFailure) -> bool:
     """True for failures that say the server is unreachable or broken, not the input bad:
-    ``timeout`` (also connection errors), and ``http_error`` except HTTP 4xx replies."""
+    ``timeout`` (also connection errors), and ``http_error`` except HTTP 4xx replies other
+    than 404."""
     if f.reason == "timeout":
         return True
     return f.reason == "http_error" and not _CLIENT_ERROR.match(f.detail or "")
@@ -387,7 +390,7 @@ def run_extraction(
     ``extraction_failed_chunks`` instead, so the next plain run retries it.
     ``MAX_CONSECUTIVE_FAILURES`` transport failures in a row raise ``ExtractionAborted``.
     ``mark_done=False`` (smoke runs) neither clears earlier LLM data nor touches the
-    document's stamp or contribution records.
+    document's support counts, DESCRIBES, stamp or contribution records.
     """
     check_embedder_dim(db, embedder)
     st = ExtractionStats()
@@ -513,12 +516,12 @@ def run_extraction(
                 deleted.discard((n.label, n.uid))
                 if not index.has(n.label, n.uid):
                     index.add(n.label, n.uid, n.props.get("name", ""))
+        if not mark_done:  # smoke run: leave counts, DESCRIBES, stamp and records untouched
+            st.docs += 1
+            continue
         db.run(_RECOUNT_Q, chunks=chunk_uids)
         _write_describes(db, d["uid"])
         deleted |= delete_orphans(db, cands)
-        if not mark_done:
-            st.docs += 1
-            continue  # leave the document's stamp and contribution records untouched
         db.run(
             "MATCH (d:Document {uid: $uid}) "
             "SET d.llm_techniques = $techs, d.llm_descriptions = $descs, "

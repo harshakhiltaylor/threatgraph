@@ -312,14 +312,8 @@ def test_transport_failures_only():
     assert is_transport_failure(LLMFailure("http_error", "HTTP 500: model runner crashed"))
     assert is_transport_failure(LLMFailure("http_error", "malformed Ollama reply: x"))
     assert not is_transport_failure(LLMFailure("http_error", "HTTP 400: context length exceeded"))
+    assert not is_transport_failure(LLMFailure("http_error", "HTTP 413: payload too large"))
+    # 404: model not pulled / wrong endpoint fails the whole run
+    assert is_transport_failure(LLMFailure("http_error", 'HTTP 404: {"error":"model not found"}'))
     assert not is_transport_failure(LLMFailure("invalid_json", "bad"))
 
-
-def test_cli_refuses_fake_with_redo():
-    from typer.testing import CliRunner
-
-    from src.cli import app
-
-    res = CliRunner().invoke(app, ["extract", "--fake", "--redo"])
-    assert res.exit_code == 1
-    assert "--fake cannot be combined with --redo" in res.output

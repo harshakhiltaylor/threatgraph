@@ -318,6 +318,27 @@ def test_fake_redo_never_clears_real_data(db, tmp_settings, seeded_corpus):
     ) == descs
 
 
+def test_fake_run_leaves_describes_untouched(db, tmp_settings, seeded_corpus):
+    run(tmp_settings, db, make_llm({A1: RICH}))
+    # unstamp so a plain (non-redo) smoke run selects the document again
+    db.run("MATCH (d:Document {uid: $u}) SET d.extracted_at = null", u=DOC_A)
+    q = (
+        "MATCH (d:Document)-[r:DESCRIBES]->(n) "
+        "RETURN d.uid AS d, n.uid AS n, elementId(r) AS id, properties(r) AS p ORDER BY d"
+    )
+    before = db.run(q)
+    assert [(r["d"], r["n"]) for r in before] == [(DOC_A, "G0016")]
+    counts = db.run(
+        "MATCH ()-[r]->() WHERE 'llm' IN r.sources RETURN elementId(r) AS id, r.support_count AS n"
+    )
+    stats = run(tmp_settings, db, make_llm({}), mark_done=False)
+    assert stats.docs == 1
+    assert db.run(q) == before  # same edge (elementId) and identical props
+    assert db.run(
+        "MATCH ()-[r]->() WHERE 'llm' IN r.sources RETURN elementId(r) AS id, r.support_count AS n"
+    ) == counts
+
+
 def test_four_failures_with_success_between_do_not_abort(db, tmp_settings, seeded_corpus):
     fails = {f"{DOC_C}#{i}": LLMFailure("timeout") for i in (0, 1, 3, 4)}
     stats = run(tmp_settings, db, make_llm({A1: GOOD, **fails}))
