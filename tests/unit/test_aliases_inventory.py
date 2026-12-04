@@ -61,11 +61,33 @@ def test_misp_merges_into_attack_group():
     assert NodeRow("Sector", "sector:other", {"name": "Other"}) in b.nodes
 
 
-def test_ambiguous_match_skipped():
+def test_primary_name_wins_over_conflicting_synonyms():
     attack = _attack(("G0032", "Lazarus Group", []), ("G0082", "APT38", []))
-    actors = parse_misp_actors(FIX / "misp_actors_mini.json")
-    b = misp_enrichment([a for a in actors if a.name == "Lazarus Group"], attack)
+    actors = [a for a in parse_misp_actors(FIX / "misp_actors_mini.json") if a.name == "Lazarus Group"]
+    b = misp_enrichment(actors, attack)
+    g = next(n for n in b.nodes if n.uid == "G0032")
+    assert "APT38" not in g.props["aliases"] and "APT 38" not in g.props["aliases"]
+    assert "Hidden Cobra" in g.props["aliases"] and "Lazarus Group" not in g.props["aliases"]
+    assert not [n for n in b.nodes if n.uid == "G0082"]
+    assert ("Country", "country:KP") in {e.dst for e in b.edges}
+
+
+def test_synonyms_hitting_two_groups_skipped():
+    attack = _attack(("G1", "Alpha", []), ("G2", "Beta", []))
+    b = misp_enrichment([MispActor("Unrelated", ["Alpha", "Beta"], "RU", ["Government"])], attack)
     assert b.nodes == [] and b.edges == []
+
+
+def test_primary_name_hitting_two_groups_skipped():
+    attack = _attack(("G1", "Alpha", []), ("G2", "Beta", ["Alpha"]))
+    b = misp_enrichment([MispActor("Alpha", [], "RU", ["Government"])], attack)
+    assert b.nodes == [] and b.edges == []
+
+
+def test_synonym_decides_when_primary_misses():
+    attack = _attack(("G1", "Alpha", []))
+    b = misp_enrichment([MispActor("Unrelated", ["alpha"], None, [])], attack)
+    assert [n.uid for n in b.nodes] == ["G1"]
 
 
 def test_unmatched_actor_becomes_node_with_edges():

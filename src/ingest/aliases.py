@@ -157,18 +157,31 @@ def misp_enrichment(actors: list[MispActor], attack_batch: GraphBatch) -> GraphB
 
     for a in actors:
         names = [a.name, *a.synonyms]
-        hits: set[str] = set()
-        for x in names:
-            k = normalize_name(x)
-            if k:
-                hits |= index.get(k, set())
-        if len(hits) > 1:
-            log.warning("MISP actor %r matches multiple ATT&CK groups %s; skipped", a.name, sorted(hits))
+        primary = index.get(normalize_name(a.name), set()) if normalize_name(a.name) else set()
+        if len(primary) > 1:
+            log.warning("MISP actor %r primary name matches multiple groups %s; skipped", a.name, sorted(primary))
             continue
+        if primary:
+            hits = primary
+        else:
+            hits = set()
+            for x in a.synonyms:
+                k = normalize_name(x)
+                if k:
+                    hits |= index.get(k, set())
+            if len(hits) > 1:
+                log.warning("MISP actor %r synonyms match multiple ATT&CK groups %s; skipped", a.name, sorted(hits))
+                continue
         if hits:
             uid = next(iter(hits))
             known = group_name[uid].lower()
-            aliases = [x for x in names if x.lower() != known]
+            aliases = []
+            for x in names:
+                other = index.get(normalize_name(x), set()) - {uid} if normalize_name(x) else set()
+                if other:
+                    log.warning("MISP alias %r of %r belongs to %s, not added to %s", x, a.name, sorted(other), uid)
+                elif x.lower() != known:
+                    aliases.append(x)
             out.nodes.append(NodeRow("ThreatActor", uid, {"aliases": aliases}))
         else:
             uid = f"ta:{slug(a.name)}"
