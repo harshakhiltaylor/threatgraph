@@ -93,3 +93,12 @@ def test_unmapped_ids():
         EdgeRow("ENABLES", ("Vulnerability", "CVE-1"), ("Technique", "T2"), "ctid"),
     ])
     assert unmapped_ids(b, {"T1"}) == {"T2"}
+
+
+def test_capec_remaps_revoked():
+    p = FIX / "capec_revoked.xml"
+    b = parse_capec(p, {"T1086": "T1059.001"})
+    dsts = {e.dst for e in b.edges if e.type == "MAPS_TO"}
+    assert dsts == {("Technique", "T1059.001")}
+    raw = {e.dst for e in parse_capec(p).edges}
+    assert raw == {("Technique", "T1086"), ("Technique", "T1059.001")}

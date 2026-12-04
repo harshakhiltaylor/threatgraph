@@ -100,8 +100,21 @@ def _technique_id(raw: str) -> str | None:
     return tid if id_kind(tid) == "technique" else None
 
 
-def parse_capec(path: Path) -> GraphBatch:
-    """Parse a CAPEC ``.xml`` into AttackPattern nodes and MAPS_TO (ATT&CK) edges."""
+def resolve_revoked(tid: str, revoked: dict[str, str]) -> str:
+    """Follow ``revoked`` (old -> current) chains to the end; stop on a cycle."""
+    seen = {tid}
+    cur = tid
+    while cur in revoked and revoked[cur] not in seen:
+        cur = revoked[cur]
+        seen.add(cur)
+    return cur
+
+
+def parse_capec(path: Path, revoked: dict[str, str] | None = None) -> GraphBatch:
+    """Parse a CAPEC ``.xml`` into AttackPattern nodes and MAPS_TO (ATT&CK) edges.
+
+    If ``revoked`` is given, revoked technique IDs are remapped to their current ID.
+    """
     root = _root(Path(path).read_bytes())
     batch = GraphBatch()
     for ap in root.xpath("//*[local-name()='Attack_Patterns']/*[local-name()='Attack_Pattern']"):
@@ -127,6 +140,10 @@ def parse_capec(path: Path) -> GraphBatch:
         )
         for e in entries:
             tid = _technique_id(e.text or "")
+            if tid and revoked:
+                tid = resolve_revoked(tid, revoked)
+                if id_kind(tid) != "technique":
+                    tid = None
             if tid and tid not in seen:
                 seen.add(tid)
                 batch.edges.append(

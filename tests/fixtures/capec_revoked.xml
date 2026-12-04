@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Attack_Pattern_Catalog Name="CAPEC" xmlns="http://capec.mitre.org/capec-3">
+  <Attack_Patterns>
+    <Attack_Pattern ID="242" Name="Code Injection" Status="Stable">
+      <Description>x</Description>
+      <Taxonomy_Mappings>
+        <Taxonomy_Mapping Taxonomy_Name="ATTACK"><Entry_ID>1086</Entry_ID></Taxonomy_Mapping>
+        <Taxonomy_Mapping Taxonomy_Name="ATTACK"><Entry_ID>1059.001</Entry_ID></Taxonomy_Mapping>
+      </Taxonomy_Mappings>
+    </Attack_Pattern>
+  </Attack_Patterns>
+</Attack_Pattern_Catalog>

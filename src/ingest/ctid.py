@@ -14,18 +14,9 @@ from pathlib import Path
 
 from src.graphmodel import EdgeRow, GraphBatch
 from src.ids import id_kind
-from src.ingest.cwe_capec import unmapped_ids  # noqa: F401  (re-exported)
+from src.ingest.cwe_capec import resolve_revoked, unmapped_ids  # noqa: F401  (unmapped_ids re-exported)
 
 MAPPING_TYPES = {"exploitation_technique", "primary_impact", "secondary_impact", "uncategorized"}
-
-
-def _resolve(tid: str, revoked: dict[str, str]) -> str:
-    seen = {tid}
-    cur = tid
-    while cur in revoked and revoked[cur] not in seen:
-        cur = revoked[cur]
-        seen.add(cur)
-    return cur
 
 
 def parse_ctid_kev(path: Path, revoked: dict[str, str]) -> GraphBatch:
@@ -37,7 +28,7 @@ def parse_ctid_kev(path: Path, revoked: dict[str, str]) -> GraphBatch:
         tid = str(m.get("attack_object_id") or "").strip().upper()
         if id_kind(cve) != "cve" or id_kind(tid) != "technique":
             continue
-        tid = _resolve(tid, revoked)
+        tid = resolve_revoked(tid, revoked)
         if id_kind(tid) != "technique":
             continue
         mt = m.get("mapping_type")
