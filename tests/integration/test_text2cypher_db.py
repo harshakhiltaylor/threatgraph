@@ -38,12 +38,21 @@ def test_read_mode_blocks_writes(db):
         db.run_read("CREATE (:X)")
 
 
-def test_tiny_timeout_is_error(small_graph, make_t2c_db):
-    t2c, _ = make_t2c_db(
-        "UNWIND range(1, 100000000) AS i WITH i WHERE i % 7 = 0 RETURN count(i) AS c",
-        timeout_s=0.05,
+def test_tiny_timeout_is_error_in_execution(small_graph, db, make_fake_llm, settings):
+    calls = []
+    real = db.run_read
+
+    def spy(q, **kw):
+        calls.append(q)
+        return real(q, **kw)
+
+    db.run_read = spy
+    fake = make_fake_llm(
+        [CypherDraft(cypher="UNWIND range(1, 100000000) AS i WITH i WHERE i % 7 = 0 RETURN count(i) AS c")]
     )
-    assert t2c.run("q").status == "error"
+    r = Text2Cypher(db, fake, settings, timeout_s=0.3).run("q")
+    assert r.status == "error" and len(fake.calls) == 1
+    assert len(calls) == 2 and calls[0].startswith("EXPLAIN") and not calls[1].startswith("EXPLAIN")
 
 
 @pytest.mark.parametrize("fs", [f for f in FEW_SHOTS if f.cypher], ids=lambda f: f.question[:30])
