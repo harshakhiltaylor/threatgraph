@@ -47,6 +47,28 @@ def test_subtechnique_requires_dot():
         assert "T1566.001" not in all_ids(text)
 
 
+def test_non_ascii_long_s_is_not_software():
+    # U+017F LATIN SMALL LETTER LONG S folds to "s" under IGNORECASE
+    assert all_ids("ſ0154") == set()
+    assert id_kind("ſ0154") is None
+
+
+def test_non_ascii_digits_are_not_technique():
+    # Arabic-Indic digits must not count as \d
+    assert all_ids("T١٢٣٤") == set()
+    assert id_kind("T١٢٣٤") is None
+
+
+def test_malformed_subtechnique_yields_nothing():
+    for text in ("T1566.0011", "T1190.5"):
+        assert all_ids(text) == set()
+        assert extract_ids(text)["technique"] == set()
+
+
+def test_valid_subtechnique_still_matches():
+    assert extract_ids("T1566.001")["technique"] == {"T1566.001"}
+
+
 def test_empty_text():
     ids = extract_ids("")
     assert set(ids) == KINDS
