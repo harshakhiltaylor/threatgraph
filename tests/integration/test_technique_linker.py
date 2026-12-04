@@ -1,6 +1,8 @@
 import numpy as np
 import pytest
 
+import src.extract.technique_linker as tl
+from src.corpus.chunk import approx_tokens
 from src.embed import HashEmbedder
 from src.extract.models import ExtractedBehavior
 from src.extract.technique_linker import LinkDecision, LinkItem, TechniqueLinker
@@ -96,7 +98,7 @@ def test_batching_23_behaviours_3_calls(loaded, settings):
 
 def test_order_preserved_across_batches(loaded, settings):
     def respond(s, u, schema):
-        # every behaviour in batch gets T1486 only if its text mentions "ransom"
+        # every behaviour in a batch gets T1486, with rationale r<local index>
         items = []
         for i in range(u.count("<behavior ")):
             items.append(LinkItem(index=i, technique_ids=["T1486"], rationale=f"r{i}"))
@@ -157,3 +159,115 @@ def test_echo_realigns_shifted_index(loaded, settings):
         [beh("first thing"), beh("second thing")]
     )
     assert out[0].technique_uids == [] and out[1].technique_uids == ["T1486"]
+
+
+def _decide(*items):
+    return FakeLLM({"LinkDecision": LinkDecision(items=list(items))})
+
+
+def test_token_budget_splits_batches(loaded, settings, monkeypatch):
+    monkeypatch.setattr(tl, "PROMPT_TOKEN_BUDGET", 1500)
+    llm = FakeLLM(lambda s, u, schema: LinkDecision(items=[]))
+    bs = [beh(f"behaviour {i}", "long evidence " * 60) for i in range(10)]
+    out = make_linker(loaded, settings, llm).link(bs)
+    assert len(out) == 10
+    assert len(llm.calls) > 1
+    assert sum(c["user"].count("<behavior ") for c in llm.calls) == 10
+    for c in llm.calls:
+        assert approx_tokens(c["system"] + c["user"]) <= 1500
+        assert "evidence: " in c["user"]
+        assert "long evidence " * 30 not in c["user"]  # evidence capped at 300 chars
+
+
+def test_lone_oversize_behaviour_trims_candidates(loaded, settings, monkeypatch):
+    monkeypatch.setattr(tl, "PROMPT_TOKEN_BUDGET", approx_tokens(tl.SYSTEM) + 130)
+    llm = FakeLLM(lambda s, u, schema: LinkDecision(items=[]))
+    make_linker(loaded, settings, llm).link([beh()])
+    assert len(llm.calls) == 1
+    c = llm.calls[0]
+    assert approx_tokens(c["system"] + c["user"]) <= tl.PROMPT_TOKEN_BUDGET
+    assert 0 < c["user"].count(" | ") < 10  # fewer than 5 candidates x 2 separators
+
+
+def test_description_snippet_capped(loaded, settings):
+    llm = FakeLLM(lambda s, u, schema: LinkDecision(items=[]))
+    db = loaded
+    db.run("MATCH (t:Technique {uid:'T1190'}) SET t.description = $d", d="x" * 500)
+    make_linker(db, settings, llm).link([beh()])
+    assert "x" * 121 not in llm.calls[0]["user"] and "x" * 120 in llm.calls[0]["user"]
+
+
+def test_max_tokens_and_role(loaded, settings):
+    seen = {}
+
+    class Spy(FakeLLM):
+        def structured(self, **kw):
+            seen.update(kw)
+            return super().structured(**kw)
+
+    make_linker(loaded, settings, Spy({"LinkDecision": LinkDecision(items=[])})).link([beh()])
+    assert seen["max_tokens"] == tl.LINK_MAX_TOKENS == 2048
+
+
+def test_id_in_graph_but_outside_topk_dropped(loaded, settings):
+    linker = make_linker(loaded, settings, _decide(LinkItem(index=0, technique_ids=list(TECHS))), k=2)
+    out = linker.link([beh("zzz")])
+    cands = {c.uid for c in linker.candidates("zzz " + "...")}
+    assert len(cands) == 2
+    assert set(out[0].technique_uids) == cands
+
+
+def test_candidate_for_a_only_dropped_for_b(loaded, settings):
+    dec = _decide(
+        LinkItem(index=0, technique_ids=[]),
+        LinkItem(index=1, technique_ids=["T1486", "T1190"]),
+    )
+    out = make_linker(loaded, settings, dec, k=1).link([beh("T1486 a", ""), beh("T1190 b", "")])
+    assert out[1].technique_uids == ["T1190"]
+
+
+def test_echo_empty_uses_index(loaded, settings):
+    dec = _decide(LinkItem(index=1, behavior="  ", technique_ids=["T1486"]))
+    out = make_linker(loaded, settings, dec).link([beh("one"), beh("two")])
+    assert [o.technique_uids for o in out] == [[], ["T1486"]]
+
+
+def test_echo_case_and_whitespace_insensitive(loaded, settings):
+    dec = _decide(LinkItem(index=0, behavior="  SECOND   Thing", technique_ids=["T1486"]))
+    out = make_linker(loaded, settings, dec).link([beh("first thing"), beh("second thing")])
+    assert [o.technique_uids for o in out] == [[], ["T1486"]]
+
+
+def test_echo_paraphrase_falls_back_to_index(loaded, settings):
+    dec = _decide(LinkItem(index=0, behavior="the first behaviour, reworded", technique_ids=["T1486"]))
+    out = make_linker(loaded, settings, dec).link([beh("first thing"), beh("second thing")])
+    assert [o.technique_uids for o in out] == [["T1486"], []]
+
+
+def test_duplicate_behaviour_texts_use_index(loaded, settings):
+    dec = _decide(LinkItem(index=1, behavior="same", technique_ids=["T1486"]))
+    out = make_linker(loaded, settings, dec).link([beh("same"), beh("same")])
+    assert [o.technique_uids for o in out] == [[], ["T1486"]]
+
+
+def test_unique_echo_beats_conflicting_index(loaded, settings):
+    dec = _decide(LinkItem(index=0, behavior="second thing", technique_ids=["T1486"]))
+    out = make_linker(loaded, settings, dec).link([beh("first thing"), beh("second thing")])
+    assert out[1].technique_uids == ["T1486"]
+
+
+def test_two_items_same_behaviour_first_kept(loaded, settings, caplog):
+    dec = _decide(
+        LinkItem(index=0, technique_ids=["T1486"], rationale="first"),
+        LinkItem(index=0, technique_ids=["T1190"], rationale="second"),
+    )
+    with caplog.at_level("WARNING"):
+        out = make_linker(loaded, settings, dec).link([beh()])
+    assert out[0].technique_uids == ["T1486"] and out[0].rationale == "first"
+    assert "duplicate" in caplog.text
+
+
+def test_cap_three_ids(loaded, settings):
+    dec = _decide(LinkItem(index=0, technique_ids=list(TECHS)))
+    out = make_linker(loaded, settings, dec).link([beh()])
+    assert out[0].technique_uids == list(TECHS)[:3]

@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 from pydantic import BaseModel, Field
 
+from src.corpus.chunk import approx_tokens
 from src.extract.models import ExtractedBehavior
 from src.graph.embeddings import vector_query
 from src.ids import extract_ids
@@ -22,7 +23,11 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 BATCH = 10
-_DESC_CHARS = 200
+_DESC_CHARS = 120
+_EVIDENCE_CHARS = 300
+MAX_IDS = 3
+PROMPT_TOKEN_BUDGET = 9000
+LINK_MAX_TOKENS = 2048
 
 SYSTEM = (
     "You map observed adversary behaviours to MITRE ATT&CK techniques.\n"
@@ -73,6 +78,10 @@ def _esc(s: str) -> str:
     return " ".join(str(s).split()).replace("<", "&lt;").replace(">", "&gt;")
 
 
+def _norm(s: str) -> str:
+    return " ".join(str(s).lower().split())
+
+
 def _text(b: ExtractedBehavior) -> str:
     return f"{b.behavior} {b.evidence}"
 
@@ -107,6 +116,8 @@ class TechniqueLinker:
             r = rows.get(uid)
             if r is None:
                 continue  # regex id not in the graph
+            # Recompute from the stored vector: regex-only candidates have no vector-index score,
+            # and the raw index score is (1+cos)/2, not cosine.
             score = 0.0
             if r["emb"] is not None and qn > 0:
                 e = np.asarray(r["emb"], dtype=float)
@@ -123,35 +134,60 @@ class TechniqueLinker:
 
     # --- linking ----------------------------------------------------------
     @staticmethod
-    def _prompt(batch: list[ExtractedBehavior], cands: list[list[tuple[TechniqueCandidate, str]]]) -> str:
-        blocks = []
-        for i, (b, cs) in enumerate(zip(batch, cands)):
-            lines = [
-                f"{c.uid} | {_esc(c.name)} | {_esc(d)[:_DESC_CHARS]}" for c, d in cs
-            ]
-            blocks.append(
-                f'<behavior index="{i}">\n'
-                f"actor_or_software: {_esc(b.actor_or_software)}\n"
-                f"behavior: {_esc(b.behavior)}\n"
-                f"evidence: {_esc(b.evidence)}\n"
-                "<candidates>\n" + "\n".join(lines) + "\n</candidates>\n"
-                "</behavior>"
-            )
+    def _block(i: int, b: ExtractedBehavior, cs: list[tuple[TechniqueCandidate, str]]) -> str:
+        lines = [f"{c.uid} | {_esc(c.name)} | {_esc(d)[:_DESC_CHARS]}" for c, d in cs]
+        return (
+            f'<behavior index="{i}">\n'
+            f"actor_or_software: {_esc(b.actor_or_software)}\n"
+            f"behavior: {_esc(b.behavior)}\n"
+            f"evidence: {_esc(b.evidence)[:_EVIDENCE_CHARS]}\n"
+            "<candidates>\n" + "\n".join(lines) + "\n</candidates>\n"
+            "</behavior>"
+        )
+
+    @classmethod
+    def _prompt(cls, batch: list[ExtractedBehavior], cands: list[list[tuple[TechniqueCandidate, str]]]) -> str:
+        blocks = [cls._block(i, b, cs) for i, (b, cs) in enumerate(zip(batch, cands))]
         n = len(batch)
         return "\n".join(blocks) + f"\nThere are {n} behaviours (index 0 to {n - 1}). Return exactly {n} items."
+
+    @classmethod
+    def _fits(cls, batch, cands) -> bool:
+        return approx_tokens(SYSTEM + cls._prompt(batch, cands)) <= PROMPT_TOKEN_BUDGET
+
+    def _pack(self, behaviors, cands) -> list[tuple[int, int]]:
+        """Greedy (start, end) ranges: <= BATCH behaviours and prompt within PROMPT_TOKEN_BUDGET.
+        A lone over-budget behaviour gets its candidates trimmed from the tail (in place)."""
+        ranges, start = [], 0
+        while start < len(behaviors):
+            end = start + 1
+            while end < min(start + BATCH, len(behaviors)) and self._fits(
+                behaviors[start : end + 1], cands[start : end + 1]
+            ):
+                end += 1
+            if end == start + 1:
+                while cands[start] and not self._fits(behaviors[start:end], cands[start:end]):
+                    cands[start] = cands[start][:-1]
+            ranges.append((start, end))
+            start = end
+        return ranges
 
     def link(self, behaviors: list[ExtractedBehavior]) -> list[LinkedBehavior]:
         if not behaviors:
             return []
         vecs = self.embedder.embed([_text(b) for b in behaviors])
+        all_cands = [self._candidates(_text(b), vecs[i]) for i, b in enumerate(behaviors)]
         out: list[LinkedBehavior] = []
-        for start in range(0, len(behaviors), BATCH):
-            batch = behaviors[start : start + BATCH]
-            cands = [self._candidates(_text(b), vecs[start + i]) for i, b in enumerate(batch)]
-            allowed = [{c.uid for c, _ in cs} for cs in cands]
+        for start, end in self._pack(behaviors, all_cands):
+            batch, cands = behaviors[start:end], all_cands[start:end]
+            allowed = [{c.uid for c, _ in cs} for cs in cands]  # whitelist = exactly what the LLM saw
             try:
                 decision = self.llm.structured(
-                    system=SYSTEM, user=self._prompt(batch, cands), schema=LinkDecision, role="extract"
+                    system=SYSTEM,
+                    user=self._prompt(batch, cands),
+                    schema=LinkDecision,
+                    role="extract",
+                    max_tokens=LINK_MAX_TOKENS,
                 )
             except LLMFailure as e:
                 log.warning("technique link batch failed: %s", e)
@@ -161,20 +197,25 @@ class TechniqueLinker:
             why = [""] * len(batch)
             by_text: dict[str, list[int]] = {}
             for j, b in enumerate(batch):
-                by_text.setdefault(_esc(b.behavior), []).append(j)
+                by_text.setdefault(_norm(b.behavior), []).append(j)
+            done: set[int] = set()
             for item in decision.items:
-                echo = by_text.get(_esc(item.behavior))
+                echo = by_text.get(_norm(item.behavior)) if item.behavior.strip() else None
                 if echo and len(echo) == 1:
-                    i = echo[0]  # unambiguous echo beats a possibly shifted index
+                    i = echo[0]  # unique echo beats a possibly shifted index
                 elif 0 <= item.index < len(batch):
                     i = item.index
                 else:
                     continue
+                if i in done:
+                    log.warning("technique link: duplicate item for behaviour %d ignored", i)
+                    continue
+                done.add(i)
                 for raw in item.technique_ids:
                     uid = str(raw).strip().upper()
                     if uid in allowed[i] and uid not in uids[i]:
                         uids[i].append(uid)
-                if not why[i]:
-                    why[i] = item.rationale
+                uids[i] = uids[i][:MAX_IDS]
+                why[i] = item.rationale
             out.extend(LinkedBehavior(b, uids[i], why[i]) for i, b in enumerate(batch))
         return out
