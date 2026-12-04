@@ -4,7 +4,6 @@ import httpx
 import pytest
 from pydantic import BaseModel
 
-from src.config import Settings
 from src.llm import (
     FakeLLM,
     LLMFailure,
@@ -15,16 +14,6 @@ from src.llm import (
 )
 
 URL = "http://localhost:11434/api/chat"
-
-
-@pytest.fixture
-def settings(monkeypatch):
-    import os
-
-    for k in list(os.environ):
-        if k.startswith("TG_"):
-            monkeypatch.delenv(k)
-    return Settings(_env_file=None, neo4j_password="pw")
 
 
 class Out(BaseModel):
@@ -190,3 +179,34 @@ def test_usage_tracker_add():
     t.add("extract", 5, 2, 1.5)
     t.add("answer", 1, 1, 0.5)
     assert (t.prompt_tokens, t.completion_tokens, t.seconds, t.calls) == (6, 3, 2.0, 2)
+
+
+def test_think_downgrade_is_per_model(tmp_path, respx_mock, settings):
+    s = settings.model_copy(update={"router_model": "plain:1b"})
+    seen = []
+
+    def handler(req):
+        body = json.loads(req.content)
+        seen.append((body["model"], "think" in body))
+        if body["model"] == "plain:1b" and "think" in body:
+            return httpx.Response(400, json={"error": "does not support think"})
+        return httpx.Response(200, json=ok('{"x": 1}'))
+
+    respx_mock.post(URL).mock(side_effect=handler)
+    llm = OllamaLLM(s, tmp_path / "c.sqlite")
+    llm.structured(system="s", user="u", schema=Out, role="router")
+    llm.structured(system="s", user="u2", schema=Out, role="extract")
+    assert seen == [("plain:1b", True), ("plain:1b", False), ("qwen3.5:9b", True)]
+
+
+def test_retry_budget_pinned_validation_then_timeouts(tmp_path, respx_mock, settings):
+    route = respx_mock.post(URL).mock(
+        side_effect=[
+            httpx.Response(200, json=ok("bad")),
+            httpx.ReadTimeout("t"),
+            httpx.ReadTimeout("t"),
+        ]
+    )
+    with pytest.raises(LLMFailure) as e:
+        OllamaLLM(settings, tmp_path / "c.sqlite").structured(system="s", user="u", schema=Out, role="extract")
+    assert e.value.reason == "timeout" and route.call_count == 3

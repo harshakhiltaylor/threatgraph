@@ -41,10 +41,20 @@ def _wipe(database: GraphDB) -> None:
         database.run(f"DROP INDEX `{row['name']}` IF EXISTS")
 
 
-@pytest.fixture
-def settings(monkeypatch, _neo4j_creds):
+def _clean_tg_env(monkeypatch) -> None:
     for k in list(os.environ):
         if k.startswith("TG_"):
             monkeypatch.delenv(k)
+
+
+@pytest.fixture
+def settings(monkeypatch):
+    _clean_tg_env(monkeypatch)
+    return Settings(_env_file=None, neo4j_password="pw")
+
+
+@pytest.fixture
+def db_settings(monkeypatch, _neo4j_creds):
+    _clean_tg_env(monkeypatch)
     uri, user, password = _neo4j_creds
     return Settings(_env_file=None, neo4j_uri=uri, neo4j_user=user, neo4j_password=password)

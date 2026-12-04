@@ -101,12 +101,19 @@ def _map_structured[M: BaseModel](
 
 
 class OllamaLLM:
+    """Ollama client. Retry budget (each class retried once, per spec): a timeout/connection
+    error is retried once per HTTP exchange, and an invalid structured reply is retried once
+    with a new exchange. Worst case a structured call makes 4 POSTs (2 per exchange); a
+    think-400 downgrade can add one more POST per exchange, so at most 6.
+    """
+
     def __init__(self, settings: Settings, cache_path: Path, client: httpx.Client | None = None):
         self.settings = settings
         self.tracker = UsageTracker()
         self._client = client or httpx.Client(timeout=settings.llm_timeout_s)
         self._url = settings.ollama_url.rstrip("/") + "/api/chat"
-        self._supports_think = True
+        self._no_think_models: set[str] = set()
+        self._think_lock = threading.Lock()
         cache_path = Path(cache_path)
         cache_path.parent.mkdir(parents=True, exist_ok=True)
         self._db = sqlite3.connect(cache_path, check_same_thread=False)
@@ -156,12 +163,15 @@ class OllamaLLM:
         }
         if fmt is not None:
             payload["format"] = fmt
-        if self._supports_think:
+        with self._think_lock:
+            think_ok = model not in self._no_think_models
+        if think_ok:
             payload["think"] = False
         start = time.monotonic()
         resp = self._post(payload)
         if resp.status_code == 400 and "think" in payload and "think" in resp.text:
-            self._supports_think = False
+            with self._think_lock:
+                self._no_think_models.add(model)
             del payload["think"]
             resp = self._post(payload)
         if resp.status_code >= 400:
