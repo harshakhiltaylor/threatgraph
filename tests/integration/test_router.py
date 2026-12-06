@@ -1,13 +1,14 @@
 import re
 
 import pytest
-from neo4j.exceptions import ClientError
+from neo4j.exceptions import ClientError, ServiceUnavailable
 
 from src.embed import HashEmbedder, OverlapReranker
 from src.extract.resolver import Resolution
 from src.llm import LLMFailure
 from src.retrieve import router as router_mod
 from src.retrieve.global_search import MapOutput, MapPoint
+from src.retrieve.local import local_context
 from src.retrieve.query_analysis import Mention, QType, RouterDecision
 from src.retrieve.router import RetrievalResult, Retriever
 from src.retrieve.text2cypher import CypherDraft
@@ -45,6 +46,25 @@ DECISIONS = {
     ),
     "What is T1086 and CVE-1999-99999?": RouterDecision(qtype=QType.PROFILE),
 }
+# Off-topic questions misrouted by the LLM: no entity, no ID, no chunk overlap.
+OFF_PROFILE = "Tell me about the weather in Paris"
+OFF_GLOBAL = "What are the trends in baking bread?"
+# On-topic, no entity or ID, but it shares most words with chunk doc:AA24-193A#1.
+ON_GLOBAL = (
+    "What themes: FIN7 spearphishing attachments exploited TeamCity before encrypting "
+    "data for impact?"
+)
+DECISIONS |= {
+    OFF_PROFILE: RouterDecision(qtype=QType.PROFILE),
+    OFF_GLOBAL: RouterDecision(qtype=QType.GLOBAL),
+    ON_GLOBAL: RouterDecision(qtype=QType.GLOBAL),
+}
+GLOBAL_POINTS = [
+    MapPoint(text="APT29 targets edge devices", score=80, cited_ids=["c:0:1"])
+]
+BUDGET_RE = re.compile(
+    r"context items=\d+ graph=\d+ text=\d+ summary=\d+ tokens=\d+/12000"
+)
 GOOD_CYPHER = (
     "MATCH (a:ThreatActor)-[:USES]->(t:Technique) "
     "RETURN a.uid AS actor, a.name AS name, count(t) AS techniques ORDER BY techniques DESC"
@@ -73,7 +93,14 @@ def _respond(cypher, points):
 
 @pytest.fixture
 def make_stack(db, small_graph, settings, make_fake_llm):
-    def build(cypher=GOOD_CYPHER, points=(), **overrides):
+    def build(cypher=GOOD_CYPHER, points=(), communities=False, **overrides):
+        if communities:  # two more level-0 reports: global_search needs at least 3
+            for i in (2, 3):
+                db.run(
+                    "MERGE (c:Community {uid: $u}) "
+                    "SET c.level = 0, c.rating = 5.0, c.title = 't', c.summary = 's'",
+                    u=f"c:0:{i}",
+                )
         s = settings.model_copy(update=overrides)
         llm = make_fake_llm(_respond(cypher, list(points)))
         return Retriever(
@@ -85,7 +112,7 @@ def make_stack(db, small_graph, settings, make_fake_llm):
 
 @pytest.fixture
 def full_small_stack(make_stack):
-    return make_stack()
+    return make_stack(points=GLOBAL_POINTS, communities=True)
 
 
 def kinds(r: RetrievalResult) -> list[str]:
@@ -116,8 +143,10 @@ def texts(r: RetrievalResult) -> list[str]:
 def test_routes(full_small_stack, q, route):  # fake router LLM keyed on question
     r = full_small_stack.retrieve(q)
     assert r.route == route and (r.context.empty == (route == "OUT_OF_SCOPE"))
-    assert r.trace[0] == f"route={route}"
+    assert r.trace[0] == f"route={route}" and BUDGET_RE.fullmatch(r.trace[-1])
     assert isinstance(r.elapsed_ms, int) and r.elapsed_ms >= 0
+    if route == "GLOBAL":  # answered by global_search itself, not by the fallback
+        assert "fallback=PROFILE" not in r.trace and set(kinds(r)) == {"point"}
 
 
 # --- per route ---------------------------------------------------------------------------
@@ -142,13 +171,18 @@ def test_profile_contents(full_small_stack):
     assert r.technique_uids <= r.subgraph_uids
 
 
-def test_local_facts_follow_primary_by_score(full_small_stack):
+def test_local_facts_follow_primary_by_score(db, full_small_stack):
     r = full_small_stack.retrieve("Profile APT29")
     facts = [i for i in r.context.items if i.kind == "fact"]
-    first_local = next(
-        n for n, i in enumerate(facts) if not i.text.startswith("actor_profile:")
-    )
-    assert all(not i.text.startswith("actor_profile:") for i in facts[first_local:])
+    n_primary = sum(i.text.startswith("actor_profile:") for i in facts)
+    assert n_primary == 1
+    assert all(i.text.startswith("actor_profile:") for i in facts[:n_primary])
+    local = local_context(db, ["G0001"]).facts
+    score = {f.text: f.score for f in local}
+    got = [score[i.text] for i in facts[n_primary:]]
+    assert len(got) == len(local) >= 2
+    assert got == sorted(got, reverse=True)  # descending score, not hop order
+    assert [f.score for f in local] != got  # local_context's own order differs
 
 
 def test_exposure_templates(full_small_stack):
@@ -210,34 +244,58 @@ def test_aggregate_rejected_keeps_chunks(make_stack):
     assert "row" not in kinds(r) and "chunk" in kinds(r) and not r.context.empty
 
 
-def test_global_with_points(db, make_stack):
-    for i in (2, 3):
-        db.run(
-            "CREATE (:Community {uid: $u, level: 0, rating: 5.0, title: 't', summary: 's'})",
-            u=f"c:0:{i}",
-        )
-    pts = [MapPoint(text="APT29 targets edge devices", score=80, cited_ids=["c:0:1"])]
-    r = make_stack(points=pts).retrieve("What are the main themes?")
+def test_global_with_points(make_stack):
+    r = make_stack(points=GLOBAL_POINTS, communities=True).retrieve(
+        "What are the main themes?"
+    )
     assert [i.key for i in r.context.items] == ["P1"]
     assert "global_search points=1 communities=3" in r.trace
     assert "fallback=PROFILE" not in r.trace
 
 
-def test_global_without_points_falls_back(full_small_stack):
-    r = full_small_stack.retrieve("What are the main themes?")
+def test_global_without_points_falls_back(make_stack):
+    # Only one community report: no points. The question is on-topic (a chunk passes
+    # min_rerank_score), so the hybrid-seeded facts are kept.
+    r = make_stack().retrieve(ON_GLOBAL)
     assert (
         "global_search points=0 communities=0" in r.trace
         and "fallback=PROFILE" in r.trace
     )
-    assert any(x.startswith("hybrid_entities seeds=") for x in r.trace)
-    assert "fact" in kinds(r)
+    assert any(x.startswith("hybrid_entities seeds=3") for x in r.trace)
+    assert not any(x.startswith("hybrid seeds dropped") for x in r.trace)
+    assert "fact" in kinds(r) and "chunk" in kinds(r)
+
+
+def test_off_topic_profile_is_empty(make_stack):
+    r = make_stack().retrieve(OFF_PROFILE)
+    assert r.route == "PROFILE" and not r.analysis.entities and not r.analysis.ids
+    assert "hybrid seeds dropped: no chunk >= min_rerank_score" in r.trace
+    assert "chunks kept=0 min=0.2" in r.trace
+    assert r.context.empty and r.context.items == [] and r.subgraph_uids == set()
+    assert not any(x.startswith("community_reports") for x in r.trace)
+
+
+def test_off_topic_global_fallback_is_empty(make_stack):
+    r = make_stack().retrieve(OFF_GLOBAL)
+    assert r.route == "GLOBAL" and "fallback=PROFILE" in r.trace
+    assert "hybrid seeds dropped: no chunk >= min_rerank_score" in r.trace
+    assert r.context.empty and r.context.items == []
+
+
+def test_linked_entity_not_gated_by_low_chunks(full_small_stack):
+    r = full_small_stack.retrieve("Profile APT29")
+    assert "chunks kept=0 min=0.2" in r.trace  # no chunk passes, yet facts stay
+    assert not any(x.startswith("hybrid seeds dropped") for x in r.trace)
+    assert not r.context.empty
 
 
 def test_out_of_scope_skips_retrieval(full_small_stack):
     r = full_small_stack.retrieve("What is the capital of France?")
-    assert (
-        r.context.empty and r.context.items == [] and r.trace == ["route=OUT_OF_SCOPE"]
-    )
+    assert r.context.empty and r.context.items == []
+    assert r.trace == [
+        "route=OUT_OF_SCOPE",
+        "context items=0 graph=0 text=0 summary=0 tokens=0/12000",
+    ]
     assert r.subgraph_uids == set() and r.technique_uids == set()
 
 
@@ -286,7 +344,7 @@ def test_llm_failure_in_global_falls_back(full_small_stack, monkeypatch):
         raise LLMFailure("timeout")
 
     monkeypatch.setattr(router_mod, "global_search", boom)
-    r = full_small_stack.retrieve("What are the main themes?")
+    r = full_small_stack.retrieve(ON_GLOBAL)
     assert any(x.startswith("global_search failed: LLMFailure") for x in r.trace)
     assert "fallback=PROFILE" in r.trace and not r.context.empty
 
@@ -298,3 +356,61 @@ def test_programming_errors_surface(full_small_stack, monkeypatch):
     monkeypatch.setattr(router_mod, "local_context", boom)
     with pytest.raises(TypeError):
         full_small_stack.retrieve("Profile APT29")
+
+
+def test_aggregate_text2cypher_failure_in_thread(make_stack, monkeypatch):
+    def boom(*a, **k):
+        raise LLMFailure("timeout")
+
+    stack = make_stack(min_rerank_score=0.0)
+    monkeypatch.setattr(stack.text2cypher, "run", boom)
+    r = stack.retrieve("Which threat actors use the most techniques?")
+    assert "text2cypher failed: LLMFailure: timeout" in r.trace
+    assert not any(x.startswith("text2cypher status=") for x in r.trace)
+    assert "chunk" in kinds(r) and "row" not in kinds(r)
+
+
+@pytest.mark.parametrize(
+    "q", ["What is CVE-2024-3400?", "Which threat actors use the most techniques?"]
+)
+def test_failed_step_has_no_count_line(full_small_stack, monkeypatch, q):
+    def boom(*a, **k):
+        raise ClientError("boom")
+
+    monkeypatch.setattr(router_mod, "hybrid_chunks", boom)
+    r = full_small_stack.retrieve(q)
+    assert "hybrid_chunks failed: ClientError: boom" in r.trace
+    assert not any(
+        x.startswith(("hybrid_chunks hits=", "rerank top=")) for x in r.trace
+    )
+
+
+def _bare_retriever():
+    # analyze is monkeypatched: no database or LLM call happens.
+    return Retriever(None, None, None, None, None, _BareSettings(), REVOKED)
+
+
+class _BareSettings:
+    context_budget_tokens = 12000
+    min_rerank_score = 0.2
+
+
+def test_analysis_neo4j_error_gives_error_result(monkeypatch):
+    def boom(*a, **k):
+        raise ClientError("bad read")
+
+    monkeypatch.setattr(router_mod, "analyze", boom)
+    r = _bare_retriever().retrieve("Profile APT29")
+    assert r.route == "ERROR" and r.context.empty and r.context.items == []
+    assert r.context.notes == ["analysis failed"]
+    assert r.trace == ["route=ERROR", "analyze failed: ClientError: bad read"]
+    assert r.analysis.question == "Profile APT29" and r.analysis.router_failed
+
+
+def test_analysis_driver_error_propagates(monkeypatch):
+    def boom(*a, **k):
+        raise ServiceUnavailable("db down")
+
+    monkeypatch.setattr(router_mod, "analyze", boom)
+    with pytest.raises(ServiceUnavailable):
+        _bare_retriever().retrieve("Profile APT29")
