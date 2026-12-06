@@ -1,8 +1,11 @@
-"""Set-based precision / recall / F1."""
+"""Set-based precision / recall / F1, ranking metrics and abstention scoring."""
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
+
+from src.ids import all_ids
 
 
 @dataclass(frozen=True)
@@ -28,3 +31,45 @@ def prf_from_counts(tp: int, fp: int, fn: int) -> PRF:
 def set_prf(pred: set, gold: set) -> PRF:
     tp = len(pred & gold)
     return prf_from_counts(tp, len(pred - gold), len(gold - pred))
+
+
+_HOST_SEP = r"A-Za-z0-9_-"
+
+
+def answer_ids(text: str, known_hostnames: set[str]) -> set[str]:
+    """Every ID in ``text`` (``all_ids``) plus each known hostname that appears as a whole
+    token, case-insensitively. Hostnames are returned in their canonical (known) spelling."""
+    found = all_ids(text)
+    lowered = text.lower()
+    for host in known_hostnames:
+        if not host:
+            continue
+        if re.search(rf"(?<![{_HOST_SEP}]){re.escape(host.lower())}(?![{_HOST_SEP}])", lowered):
+            found.add(host)
+    return found
+
+
+def recall_at_k(retrieved: list[str], gold: set[str], k: int) -> float:
+    """Fraction of ``gold`` found in the first ``k`` retrieved IDs. Empty gold or ``k <= 0``
+    scores 0.0 (callers skip items without gold support)."""
+    if not gold or k <= 0:
+        return 0.0
+    return len(set(retrieved[:k]) & gold) / len(gold)
+
+
+def mrr(retrieved: list[str], gold: set[str]) -> float:
+    """Reciprocal rank of the first retrieved ID in ``gold``; 0.0 if none (or gold empty)."""
+    for rank, uid in enumerate(retrieved, start=1):
+        if uid in gold:
+            return 1 / rank
+    return 0.0
+
+
+def is_unanswerable(item) -> bool:
+    return item.qtype == "OUT_OF_SCOPE" or item.template == "unanswerable"
+
+
+def abstention_correct(item, answer) -> bool:
+    """Unanswerable item: correct iff the answer abstained. Answerable item: correct iff it
+    did not abstain. ``answer`` is anything with an ``abstained`` flag."""
+    return bool(answer.abstained) == is_unanswerable(item)

@@ -328,6 +328,34 @@ def extract(
     console.print(f"extraction finished in {st.seconds:.1f}s")
 
 
+@app.command("eval")
+def eval_cmd(
+    system: Annotated[
+        str, typer.Option("--system", help="Comma-separated: closed_book,vector_rag,t2c_only,full.")
+    ] = "closed_book,vector_rag,t2c_only,full",
+    suite: Annotated[
+        str, typer.Option("--suite", help="Comma-separated: extraction,er,qa,global.")
+    ] = "extraction,er,qa,global",
+    limit: Annotated[
+        int | None, typer.Option("--limit", min=1, help="Keep the first N items (sorted by id).")
+    ] = None,
+    fake: Annotated[
+        bool, typer.Option("--fake", help="Offline: FakeLLM, hash embedder (never calls Ollama).")
+    ] = False,
+) -> None:
+    """Run the evaluation suites; writes eval/results/<timestamp>/{results.jsonl,summary.md}."""
+    from src.eval.run import ALL_SUITES, ALL_SYSTEMS, parse_names, run_eval
+
+    try:  # validate before touching settings, the database or Ollama
+        systems = parse_names(system, ALL_SYSTEMS, "system")
+        suites = parse_names(suite, ALL_SUITES, "suite")
+    except ValueError as e:
+        raise typer.BadParameter(str(e)) from e
+    run_dir = run_eval(get_settings(), systems=systems, suites=suites, limit=limit, fake=fake)
+    console.print(f"results: {run_dir}", markup=False)
+    console.print((run_dir / "summary.md").read_text(encoding="utf-8"), markup=False)
+
+
 @app.command()
 def stats() -> None:
     """Node counts per label and relationship counts per type in the live graph."""
