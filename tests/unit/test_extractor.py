@@ -225,3 +225,97 @@ def test_stats_aggregate_and_glean_failed(make_fake_llm, chunk_fixture, settings
 def test_prompt_endpoint_rule_and_size():
     assert "ENDPOINT RULE" in EXTRACT_SYSTEM and "150 characters" in EXTRACT_SYSTEM
     assert len(EXTRACT_SYSTEM) < 6000
+
+
+# --- defender / author deny-list (review fix round 1) ---
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["CISA", "the CISA red team", "FBI", "NSA", "MS-ISAC", "EI-ISAC", "NCSC-NZ", "ASD's ACSC",
+     "CERT/CC", "JPCERT/CC", "U.S. Government", "the authoring agencies", "partner agencies",
+     "federal agencies", "The authoring organizations", "blue team", "NIS", "ASD", "the FBI"],
+)
+def test_is_defender_true(name):
+    from src.extract.extractor import is_defender
+
+    assert is_defender(name)
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["APT29", "Cozy Bear", "Lazarus Group", "Volt Typhoon", "NISOS", "Sandworm Team", "CL0P",
+     "ASD Group Alpha", "NIS Botnet", "CSE Loader"],
+)
+def test_is_defender_false(name):
+    from src.extract.extractor import is_defender
+
+    assert not is_defender(name)
+
+
+def test_filter_drops_defender_actors_relations_behaviors():
+    text = "CISA red team compromised the domain. APT29 targets the energy sector."
+    ex = ChunkExtraction(
+        entities=[
+            ExtractedEntity(name="CISA red team", type="ThreatActor", description="assessors"),
+            ExtractedEntity(name="NCSC-NZ", type="Campaign", description=""),
+            ExtractedEntity(name="APT29", type="ThreatActor", description=""),
+            ExtractedEntity(name="energy", type="Sector", description=""),
+        ],
+        relations=[
+            ExtractedRelation(source="CISA red team", type="TARGETS", target="energy",
+                              evidence="CISA red team compromised the domain", confidence="high"),
+            ExtractedRelation(source="APT29", type="TARGETS", target="energy",
+                              evidence="APT29 targets the energy sector", confidence="high"),
+        ],
+        behaviors=[
+            ExtractedBehavior(actor_or_software="CISA red team", behavior="compromised the domain",
+                              evidence="compromised the domain"),
+        ],
+    )
+    st = ExtractionStats()
+    out = filter_ungrounded(ex, text, st)
+    assert [e.name for e in out.entities] == ["APT29", "energy"]
+    assert [r.source for r in out.relations] == ["APT29"]
+    assert out.behaviors == []
+    assert st.dropped_defender == 4
+
+
+def test_defender_filter_is_typed():
+    text = "ASD Group Alpha deployed Red Team Tools. ASD Group Alpha targets energy."
+    ex = ChunkExtraction(
+        entities=[
+            ExtractedEntity(name="ASD", type="ThreatActor", description=""),
+            ExtractedEntity(name="ASD Group Alpha", type="ThreatActor", description=""),
+            ExtractedEntity(name="Red Team Tools", type="Tool", description="kit"),
+        ],
+        relations=[
+            ExtractedRelation(source="ASD Group Alpha", type="USES", target="Red Team Tools",
+                              evidence="ASD Group Alpha deployed Red Team Tools", confidence="high"),
+        ],
+        behaviors=[
+            ExtractedBehavior(actor_or_software="Red Team Tools", behavior="deployed",
+                              evidence="deployed Red Team Tools"),
+        ],
+    )
+    st = ExtractionStats()
+    out = filter_ungrounded(ex, text, st)
+    assert [e.name for e in out.entities] == ["ASD Group Alpha", "Red Team Tools"]
+    assert [(r.source, r.target) for r in out.relations] == [("ASD Group Alpha", "Red Team Tools")]
+    assert [b.actor_or_software for b in out.behaviors] == ["Red Team Tools"]
+    assert st.dropped_defender == 1  # only the ThreatActor "ASD"
+
+
+def test_defender_never_repaired_as_attribution_target():
+    text = "Operation X was attributed to CISA analysts."
+    ex = ChunkExtraction(
+        entities=[ExtractedEntity(name="Operation X", type="Campaign", description="")],
+        relations=[ExtractedRelation(source="Operation X", type="ATTRIBUTED_TO", target="CISA",
+                                     evidence="Operation X was attributed to CISA",
+                                     confidence="low")],
+        behaviors=[],
+    )
+    st = ExtractionStats()
+    out = filter_ungrounded(ex, text, st)
+    assert out.relations == [] and [e.name for e in out.entities] == ["Operation X"]
+    assert st.dropped_defender == 1 and st.repaired_endpoint == 0

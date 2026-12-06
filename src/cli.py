@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 from pathlib import Path
@@ -16,6 +17,9 @@ from src.config import get_settings
 from src.corpus.chunk import run_corpus
 from src.db import GraphDB
 from src.embed import HashEmbedder, get_embedder
+from src.extract.models import ChunkExtraction
+from src.extract.pipeline import EVAL_FILE, VARIANTS, ExtractionAborted, run_extraction
+from src.extract.technique_linker import LinkDecision
 from src.graph.reports import fake_enrich_llm, run_enrich
 from src.ingest.download import SOURCES, download_source
 from src.ingest.pipeline import (
@@ -24,7 +28,7 @@ from src.ingest.pipeline import (
     run_ingest,
     seed_reference_nodes,
 )
-from src.llm import OllamaLLM, ensure_model
+from src.llm import FakeLLM, OllamaLLM, ensure_model
 from src.schema import LABELS, REL_TYPES, apply_schema
 
 app = typer.Typer(no_args_is_help=True, help="ThreatGraph: GraphRAG over cyber threat intelligence.")
@@ -243,6 +247,85 @@ def ask(
     )
     if nav_path:
         console.print(f"navigator layer: {nav_path}", markup=False)
+
+
+@app.command()
+def extract(
+    limit: Annotated[
+        int | None,
+        typer.Option("--limit", help="Max documents (documents with gold first, newest first)."),
+    ] = None,
+    fake: Annotated[
+        bool,
+        typer.Option(
+            "--fake",
+            help=(
+                "Smoke test only: a FakeLLM that extracts nothing plus the 32-dim hash embedder. "
+                "Refused unless the DB's vector indexes are dim 32; never stamps extracted_at."
+            ),
+        ),
+    ] = False,
+    redo: Annotated[
+        bool, typer.Option("--redo", help="Re-extract documents that already have extracted_at.")
+    ] = False,
+) -> None:
+    """LLM extraction over the corpus (resumable), then write extraction_eval.json."""
+    if fake and redo:
+        console.print("[red]--fake cannot be combined with --redo[/red] (it would replace real data)")
+        raise typer.Exit(1)
+    s = get_settings()
+    if fake:
+        empty = ChunkExtraction(entities=[], relations=[], behaviors=[])
+        llm = FakeLLM({"ChunkExtraction": empty, "LinkDecision": LinkDecision()})
+    else:
+        ensure_model(s)
+        llm = OllamaLLM(s, s.data_dir / "cache" / "llm.sqlite")
+    embedder = get_embedder(s, fake=fake)
+    db = GraphDB.from_settings(s)
+    try:
+        st = run_extraction(s, db, llm, embedder, limit=limit, redo=redo, mark_done=not fake)
+    except (ExtractionAborted, ValueError) as exc:
+        console.print(f"[red]extraction aborted:[/red] {exc}")
+        raise typer.Exit(1) from exc
+    finally:
+        db.close()
+        if isinstance(llm, OllamaLLM):
+            llm.close()
+
+    t = Table(title="Extraction")
+    t.add_column("metric")
+    t.add_column("value", justify="right")
+    for k, v in st.as_dict().items():
+        t.add_row(k, f"{v:.1f}" if isinstance(v, float) else str(v))
+    tr = llm.tracker
+    t.add_row("llm calls / cache hits", f"{tr.calls} / {tr.cache_hits}")
+    if st.chunks_total:
+        t.add_row("s/chunk (extract)", f"{st.extract_seconds / st.chunks_total:.1f}")
+    if st.link_calls:
+        t.add_row("s/link batch", f"{st.link_seconds / st.link_calls:.1f}")
+    console.print(t)
+
+    ev = json.loads((s.data_dir / "processed" / EVAL_FILE).read_text(encoding="utf-8"))
+    e = Table(title=f"Technique eval ({ev['docs_evaluated']} docs with gold)")
+    for col in ("variant", "micro P", "micro R", "micro F1", "macro F1", "recall non-literal"):
+        e.add_column(col, justify="right")
+
+    def f(x: float | None) -> str:
+        return "-" if x is None else f"{x:.3f}"
+
+    if ev["micro"] is None:
+        console.print("no extracted document with gold techniques to evaluate")
+        console.print(f"extraction finished in {st.seconds:.1f}s")
+        return
+    for v in VARIANTS:
+        mi, ma = ev["micro"][v], ev["macro"][v]
+        e.add_row(
+            v, f(mi["precision"]), f(mi["recall"]), f(mi["f1"]), f(ma["f1"]),
+            f(mi["recall_nonliteral"]),
+        )
+    console.print(e)
+    console.print(f"graph: {ev['graph']}")
+    console.print(f"extraction finished in {st.seconds:.1f}s")
 
 
 @app.command()
