@@ -11,7 +11,9 @@ if TYPE_CHECKING:
 
 UNION_LIST_PROPS = {"aliases", "reported_descriptions"}
 # Managed by the loader on edges; never accepted from caller props.
-_EDGE_RESERVED = {"sources", "support_count", "confidence", "evidence", "authoritative"}
+_EDGE_RESERVED = {
+    "sources", "support_count", "confidence", "evidence", "authoritative", "updated_at",
+}
 
 _NODE_Q = """
 UNWIND $rows AS row
@@ -33,6 +35,8 @@ SET n.aliases_text = CASE WHEN n.aliases IS NULL THEN n.aliases_text
 
 # Existing edge: LLM writes only fill absent props (old values re-applied over new);
 # support_count counts a new source or new evidence chunk; reload adds nothing.
+# updated_at is set on create and whenever a new source or evidence chunk is added
+# (the same condition as the support_count bump); an identical reload leaves it alone.
 _EDGE_Q = """
 UNWIND $rows AS row
 MATCH (a:`{src}` {{uid: row.src}})
@@ -47,6 +51,11 @@ SET r.support_count = CASE
              OR any(c IN row.evidence WHERE NOT c IN old.evidence)
         THEN old.support_count + 1
         ELSE old.support_count END,
+    r.updated_at = CASE
+        WHEN old.sources IS NULL
+             OR NOT row.source IN old.sources
+             OR any(c IN row.evidence WHERE NOT c IN old.evidence)
+        THEN datetime() ELSE old.updated_at END,
     r.sources = CASE
         WHEN old.sources IS NULL THEN [row.source]
         WHEN row.source IN old.sources THEN old.sources

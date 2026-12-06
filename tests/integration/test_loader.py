@@ -123,3 +123,29 @@ def test_schema_idempotent_and_indexes(db):
     names = {r["name"] for r in db.run("SHOW INDEXES YIELD name RETURN name")}
     assert {"entity_names", "chunk_text", "technique_emb", "community_emb"} <= names
     assert db.run("SHOW CONSTRAINTS YIELD name RETURN count(name) AS c")[0]["c"] == 20
+
+
+def test_edge_updated_at_set_on_create_and_source_change_only(db):
+    apply_schema(db, 32)
+    q = "MATCH (:ThreatActor)-[r:USES]->() RETURN r.updated_at AS t"
+    assert db.run(q) == []
+    load_batch(db, _base())
+    t1 = db.run(q)[0]["t"]
+    assert t1 is not None
+    # identical re-load: unchanged
+    load_batch(db, _base())
+    assert db.run(q)[0]["t"] == t1
+    # new source: updated_at moves forward
+    other = GraphBatch(
+        [],
+        [EdgeRow("USES", *USES, "llm", {}, 0.7, ("doc:AA1#0",))],
+    )
+    load_batch(db, other)
+    t2 = db.run(q)[0]["t"]
+    assert t2 > t1
+    # re-load of the same llm batch: unchanged
+    load_batch(db, other)
+    assert db.run(q)[0]["t"] == t2
+    # caller props cannot set it
+    load_batch(db, GraphBatch([], [EdgeRow("USES", *USES, "attack", {"updated_at": "x"})]))
+    assert db.run(q)[0]["t"] == t2

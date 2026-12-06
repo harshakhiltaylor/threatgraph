@@ -30,6 +30,7 @@ from src.ingest.pipeline import (
 )
 from src.llm import FakeLLM, OllamaLLM, ensure_model
 from src.schema import LABELS, REL_TYPES, apply_schema
+from src.update import fake_update_llm, offline_update_paths, run_update
 
 app = typer.Typer(no_args_is_help=True, help="ThreatGraph: GraphRAG over cyber threat intelligence.")
 console = Console()
@@ -247,6 +248,57 @@ def ask(
     )
     if nav_path:
         console.print(f"navigator layer: {nav_path}", markup=False)
+
+
+@app.command()
+def update(
+    fake: Annotated[
+        bool,
+        typer.Option(
+            "--fake",
+            help=(
+                "Smoke test only: FakeLLM and the 32-dim hash embedder, no Ollama. Refused "
+                "unless the DB's vector indexes are dim 32; never stamps extracted_at."
+            ),
+        ),
+    ] = False,
+    offline_dir: Annotated[
+        Path | None, typer.Option("--offline-dir", exists=True, file_okay=False, help=_OFFLINE_HELP)
+    ] = None,
+) -> None:
+    """Incremental update: new KEV/CVE/EPSS, new advisories, stale community reports (no Leiden)."""
+    s = get_settings()
+    db = GraphDB.from_settings(s)
+    t0 = time.perf_counter()
+    llm = None
+    try:
+        if fake:
+            embedder = HashEmbedder()
+            dim = _vector_dim(db, "community_emb")
+            if dim is not None and dim != embedder.dim:
+                console.print(
+                    f"[red]--fake needs a dim-{embedder.dim} test DB; community_emb is dim {dim}. "
+                    "Refusing to write fake reports.[/red]"
+                )
+                raise typer.Exit(1)
+            llm = fake_update_llm()
+        else:
+            ensure_model(s)
+            llm = OllamaLLM(s, s.data_dir / "cache" / "llm.sqlite")
+            embedder = get_embedder(s)
+        offline = offline_update_paths(offline_dir) if offline_dir else None
+        st = run_update(s, db, llm, embedder, offline_paths=offline, mark_done=not fake)
+    finally:
+        if llm is not None and hasattr(llm, "close"):
+            llm.close()
+        db.close()
+    t = Table(title="Update")
+    t.add_column("metric")
+    t.add_column("count", justify="right")
+    for k, v in st.as_dict().items():
+        t.add_row(k, f"{v:,}")
+    console.print(t)
+    console.print(f"update finished in {time.perf_counter() - t0:.1f}s")
 
 
 @app.command()
