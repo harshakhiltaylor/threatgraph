@@ -248,6 +248,7 @@ def extract_chunks(
         [LLMItem(uid, EXTRACT_SYSTEM, p) for uid, p in prompts.items()],
         schema=ChunkExtraction,
         role="extract",
+        max_tokens=settings.extract_max_tokens,
     )
     results: dict[str, ChunkExtraction | LLMFailure] = dict(pass1)
 
@@ -264,7 +265,9 @@ def extract_chunks(
             )
             for uid in live
         ]
-        glean = llm.map_structured(items, schema=ChunkExtraction, role="extract")
+        glean = llm.map_structured(
+            items, schema=ChunkExtraction, role="extract", max_tokens=settings.extract_max_tokens
+        )
         for uid in live:
             g = glean.get(uid)
             if isinstance(g, ChunkExtraction):

@@ -319,3 +319,17 @@ def test_defender_never_repaired_as_attribution_target():
     out = filter_ungrounded(ex, text, st)
     assert out.relations == [] and [e.name for e in out.entities] == ["Operation X"]
     assert st.dropped_defender == 1 and st.repaired_endpoint == 0
+
+
+def test_extract_passes_extract_max_tokens(chunk_fixture, settings):
+    seen = []
+
+    class Spy:
+        def map_structured(self, items, *, schema, role, max_tokens=4096):
+            seen.append((role, max_tokens))
+            return {it.id: _ex([_ent("APT29")]) for it in items}
+
+    s = settings.model_copy(update={"extract_max_tokens": 9000})
+    extract_chunks(Spy(), [(chunk_fixture, "t")], s, gleaning_passes=1)
+    assert seen == [("extract", 9000), ("extract", 9000)]
+    assert settings.extract_max_tokens == 8192

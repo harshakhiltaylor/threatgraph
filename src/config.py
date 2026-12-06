@@ -39,6 +39,7 @@ class Settings(BaseSettings):
     judge_model: str | None = None
     router_model: str | None = None
     llm_num_ctx: int = 16384
+    extract_max_tokens: int = 8192  # long chunks truncated mid-JSON at 4096
     llm_timeout_s: float = 600.0
     llm_workers: int = 1
     gleaning_passes: int = 0
