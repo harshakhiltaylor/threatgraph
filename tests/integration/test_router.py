@@ -63,7 +63,8 @@ GLOBAL_POINTS = [
     MapPoint(text="APT29 targets edge devices", score=80, cited_ids=["c:0:1"])
 ]
 BUDGET_RE = re.compile(
-    r"context items=\d+ graph=\d+ text=\d+ summary=\d+ tokens=\d+/12000"
+    # budget = answer_context_budget(): min(12000, num_ctx headroom) — never above 12000
+    r"context items=\d+ graph=\d+ text=\d+ summary=\d+ tokens=\d+/(?:\d{1,4}|1[01]\d{3}|12000)"
 )
 GOOD_CYPHER = (
     "MATCH (a:ThreatActor)-[:USES]->(t:Technique) "
@@ -292,10 +293,9 @@ def test_linked_entity_not_gated_by_low_chunks(full_small_stack):
 def test_out_of_scope_skips_retrieval(full_small_stack):
     r = full_small_stack.retrieve("What is the capital of France?")
     assert r.context.empty and r.context.items == []
-    assert r.trace == [
-        "route=OUT_OF_SCOPE",
-        "context items=0 graph=0 text=0 summary=0 tokens=0/12000",
-    ]
+    assert r.trace[0] == "route=OUT_OF_SCOPE" and len(r.trace) == 2
+    assert r.trace[1].startswith("context items=0 graph=0 text=0 summary=0 tokens=0/")
+    assert 0 < int(r.trace[1].rsplit("/", 1)[1]) <= 12000
     assert r.subgraph_uids == set() and r.technique_uids == set()
 
 
