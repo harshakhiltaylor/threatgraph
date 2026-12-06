@@ -4,13 +4,17 @@ the CISA advisory technique gold."""
 from __future__ import annotations
 
 import json
+import logging
 import random
 from dataclasses import dataclass
 from pathlib import Path
 
 from src.config import Settings
 from src.db import GraphDB
+from src.ingest.aliases import normalize_name
 from src.retrieve.query_analysis import QType
+
+log = logging.getLogger(__name__)
 
 _FIELDS = (
     "id",
@@ -75,6 +79,7 @@ def load_handwritten(path: Path) -> list[QAItem]:
     ``ValueError`` naming its 1-based line number."""
     path = Path(path)
     if not path.exists():
+        log.warning("handwritten gold file not found: %s", path)
         return []
     items: list[QAItem] = []
     for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
@@ -87,14 +92,34 @@ def load_handwritten(path: Path) -> list[QAItem]:
     return items
 
 
+def unambiguous_aliases(db: GraphDB) -> list[tuple[str, str]]:
+    """Sorted ``(alias, uid)`` pairs for ThreatActor aliases that differ from the actor name
+    (compared with ``normalize_name``, so case and punctuation variants are skipped) and that
+    resolve to exactly one group. An alias shared by several groups has no single gold ID."""
+    rows = db.run(
+        "MATCH (a:ThreatActor) UNWIND coalesce(a.aliases, []) AS al "
+        "RETURN DISTINCT al AS alias, a.uid AS uid, a.name AS name"
+    )
+    owners: dict[str, set[str]] = {}
+    for r in rows:
+        key = normalize_name(r["alias"])
+        if key:
+            owners.setdefault(key, set()).add(r["uid"])
+    return sorted(
+        {
+            (r["alias"], r["uid"])
+            for r in rows
+            if normalize_name(r["alias"])
+            and normalize_name(r["alias"]) != normalize_name(r["name"] or "")
+            and len(owners[normalize_name(r["alias"])]) == 1
+        }
+    )
+
+
 def alias_holdout(db: GraphDB, frac: float = 0.2, seed: int = 7) -> list[tuple[str, str]]:
     """Deterministic ``(alias, uid)`` pairs sampled from ThreatActor aliases that differ from
     the actor name. ``frac`` of the eligible pairs, at least 1 when any exist."""
-    rows = db.run(
-        "MATCH (a:ThreatActor) UNWIND coalesce(a.aliases, []) AS al "
-        "WITH DISTINCT al, a WHERE al <> a.name RETURN al AS alias, a.uid AS uid"
-    )
-    pairs = sorted({(r["alias"], r["uid"]) for r in rows})
+    pairs = unambiguous_aliases(db)
     if not pairs:
         return []
     k = min(len(pairs), max(1, round(frac * len(pairs))))

@@ -9,22 +9,6 @@ from src.eval.qa_gen import generate_template_questions
 pytestmark = pytest.mark.integration
 
 
-@pytest.fixture
-def small_graph_with_llm_edge(db, small_graph):
-    """small_graph plus LLM-only (non-authoritative or flagless) edges that yield T1999."""
-    db.run(
-        "CREATE (:Technique {uid: 'T1999', name: 'LLM Only Technique', is_subtechnique: false})"
-    )
-    db.run(
-        "MATCH (a:ThreatActor {uid:'G0001'}), (m:Mitigation {uid:'M1050'}), "
-        "(v:Vulnerability {uid:'CVE-2024-3400'}), (t:Technique {uid:'T1999'}) "
-        "CREATE (a)-[:USES {sources:['llm'], authoritative:false}]->(t), "
-        "(m)-[:MITIGATES {sources:['llm'], authoritative:false}]->(t), "
-        "(v)-[:ENABLES {sources:['llm']}]->(t)"
-    )
-    return small_graph
-
-
 def _by(items, template):
     return [i for i in items if i.template == template]
 
@@ -152,3 +136,27 @@ def test_alias_holdout(db, small_graph):
 
 def test_alias_holdout_empty(db):
     assert alias_holdout(db) == []
+
+
+def _add_actor(db, uid, name, aliases):
+    db.run(
+        "CREATE (:ThreatActor {uid: $u, name: $n, aliases: $a})", u=uid, n=name, a=aliases
+    )
+
+
+def test_shared_alias_skipped_everywhere(db, small_graph):
+    _add_actor(db, "G0003", "Shadow Crew", ["Shadow Crew", "Cozy Bear"])  # shared with G0001
+    items = generate_template_questions(db, n_per_template=50)
+    assert not [i for i in _by(items, "actor_alias") if "Cozy Bear" in i.question]
+    assert _find(items, "actor_alias", "Carbon Spider").gold_answers == {"G0002"}
+    assert ("Cozy Bear", "G0001") not in alias_holdout(db, frac=1.0)
+    assert ("Cozy Bear", "G0003") not in alias_holdout(db, frac=1.0)
+
+
+def test_case_only_alias_variant_skipped(db, small_graph):
+    _add_actor(db, "G0004", "Night Owl", ["Night Owl", "NIGHT OWL", "night-owl", "Hoot"])
+    items = generate_template_questions(db, n_per_template=50)
+    qs = [i.question for i in _by(items, "actor_alias")]
+    assert not any("NIGHT OWL" in q or "night-owl" in q for q in qs)
+    assert any("Hoot" in q for q in qs)
+    assert all(a != "NIGHT OWL" for a, _ in alias_holdout(db, frac=1.0))

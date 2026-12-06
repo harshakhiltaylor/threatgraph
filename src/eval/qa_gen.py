@@ -16,7 +16,7 @@ from collections.abc import Callable
 from datetime import date
 
 from src.db import GraphDB
-from src.eval.gold import QAItem
+from src.eval.gold import QAItem, unambiguous_aliases
 
 __all__ = ["QAItem", "generate_template_questions"]
 
@@ -218,14 +218,9 @@ def _technique_detection_gap(db: GraphDB, cutoff: date) -> list[_Row]:
 
 
 def _actor_alias(db: GraphDB, cutoff: date) -> list[_Row]:
-    rows = db.run(
-        "MATCH (a:ThreatActor) UNWIND coalesce(a.aliases, []) AS al "
-        "WITH al, a WHERE al <> a.name "
-        "RETURN al AS alias, collect(DISTINCT a.uid) AS uids ORDER BY alias"
-    )
     return [
-        (f"Which group is also known as {r['alias']}?", set(r["uids"]), set(r["uids"]), False)
-        for r in rows
+        (f"Which group is also known as {alias}?", {uid}, {uid}, False)
+        for alias, uid in unambiguous_aliases(db)
     ]
 
 
@@ -302,7 +297,16 @@ def generate_template_questions(
             rows = random.Random(f"{seed}:{name}").sample(rows, n_per_template)
         for n, (q, gold, support, post) in enumerate(rows, start=1):
             items.append(
-                QAItem(f"{name}:{n:03d}", q, qtype, gold, support, org, post, name)
+                QAItem(
+                    id=f"{name}:{n:03d}",
+                    question=q,
+                    qtype=qtype,
+                    gold_answers=gold,
+                    gold_support=support,
+                    org_specific=org,
+                    post_cutoff=post,
+                    template=name,
+                )
             )
     items.extend(_unanswerable(db, n_per_template))
     return items

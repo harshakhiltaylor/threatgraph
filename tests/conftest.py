@@ -183,3 +183,19 @@ def small_graph_service(small_graph, db_settings):
     svc = ThreatGraphService(db_settings, fake=True)
     yield svc
     svc.close()
+
+
+@pytest.fixture
+def small_graph_with_llm_edge(db, small_graph):
+    """small_graph plus LLM-only (non-authoritative or flagless) edges that yield T1999."""
+    db.run(
+        "CREATE (:Technique {uid: 'T1999', name: 'LLM Only Technique', is_subtechnique: false})"
+    )
+    db.run(
+        "MATCH (a:ThreatActor {uid:'G0001'}), (m:Mitigation {uid:'M1050'}), "
+        "(v:Vulnerability {uid:'CVE-2024-3400'}), (t:Technique {uid:'T1999'}) "
+        "CREATE (a)-[:USES {sources:['llm'], authoritative:false}]->(t), "
+        "(m)-[:MITIGATES {sources:['llm'], authoritative:false}]->(t), "
+        "(v)-[:ENABLES {sources:['llm']}]->(t)"
+    )
+    return small_graph
