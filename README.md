@@ -9,7 +9,7 @@ Everything runs on your machine: Neo4j in Docker, a local Ollama model, local BG
 ```mermaid
 flowchart TB
   subgraph IDX["Indexing: tg download / ingest / corpus / extract / enrich"]
-    SRC["ATT&CK STIX, KEV, CVE, NVD (opt), CWE, CAPEC,<br/>CTID KEV-to-ATT&CK, EPSS, MISP, synthetic inventory"] --> LOAD["parse, GraphBatch, loader (MERGE + provenance)"]
+    SRC["ATT&CK STIX, KEV, CVE records, NVD (not wired), CWE, CAPEC,<br/>CTID KEV-to-ATT&CK, EPSS, MISP, synthetic inventory"] --> LOAD["parse, GraphBatch, loader (MERGE + provenance)"]
     LOAD --> NEO[("Neo4j 5.26 + GDS<br/>backbone graph")]
     ADV["CISA advisories"] --> CH["parse, gold tables, chunk,<br/>Document / Chunk / regex MENTIONS"] --> NEO
     CH --> EXT["local LLM extraction (Ollama)<br/>resolver cascade, technique linker,<br/>writer: source='llm' + evidence"] --> NEO
@@ -34,14 +34,14 @@ Evaluation (`tg eval`) sits beside this: extraction P/R/F1, entity-resolution ac
 
 ## Data sources and licences
 
-`tg download` fetches the bulk sources listed in `SOURCES` in `src/ingest/download.py`: `attack`, `kev`, `cwe`, `capec`, `misp_actors`, `ctid_kev`. CVE records, NVD records, EPSS and the CISA advisories are fetched by `ingest` and `corpus`. Details are in [docs/03-threatgraph-research.md](docs/03-threatgraph-research.md).
+`tg download` fetches the bulk sources listed in `SOURCES` in `src/ingest/download.py`: `attack`, `kev`, `cwe`, `capec`, `misp_actors`, `ctid_kev`. CVE records (`fetch_cve_records`, cached per ID) and EPSS are fetched by `ingest`, and the CISA advisories by `corpus`. NVD fetch support exists (`fetch_nvd`, optional `TG_NVD_API_KEY`) but is not wired into `tg ingest`; CVE data comes from CVE records, EPSS and KEV. Details are in [docs/03-threatgraph-research.md](docs/03-threatgraph-research.md).
 
 | Source | Licence / terms |
 |---|---|
 | MITRE ATT&CK, CWE, CAPEC | MITRE Terms of Use: free, attribution required |
 | CISA KEV | CC0 |
 | CVE List / records | CVE Terms of Use |
-| NVD (optional enrichment) | NVD Terms of Use |
+| NVD (fetcher exists, not wired into `tg ingest`) | NVD Terms of Use |
 | CTID Mappings Explorer (KEV to ATT&CK) | Apache-2.0 |
 | MISP Galaxy (threat actors, aliases) | per-cluster licence, mostly CC0 / BSD |
 | EPSS | FIRST terms |
@@ -138,7 +138,7 @@ Metrics: set precision / recall / F1 against gold answers, recall@5, recall@10, 
 
 ## Run times
 
-Measured: full extraction over 177 CISA advisories (2,075 chunks) on `qwen3.5:9b` through local Ollama took about 15 s per chunk on average, of which about 9.7 s is the LLM extract call. That is roughly 8 to 9 hours of LLM time on an Apple-silicon Mac with 16 GB RAM. The pace slowed under RAM contention.
+Measured: full extraction over 177 CISA advisories (2,075 chunks) on `qwen3.5:9b` through local Ollama took about 15 s per chunk on average, of which about 9.7 s is the LLM extract call. That is roughly 8 to 9 hours of LLM time (derived: 2,075 chunks x ~15 s = ~8.6 h) on an Apple-silicon Mac with 16 GB RAM. The pace slowed under RAM contention.
 
 > Pending: `tg enrich` run time.
 
@@ -162,10 +162,10 @@ Total cost: **$0**. Everything runs locally with no paid APIs.
 ## Troubleshooting
 
 - **GDS plugin missing.** `tg enrich` and PPR need the Graph Data Science library. `docker-compose.yml` sets `NEO4J_PLUGINS=["graph-data-science"]`; the first start downloads it, so the container needs internet once. Check with `RETURN gds.version()` in the Neo4j browser at http://localhost:7474.
-- **NVD rate limits.** NVD allows 5 requests per 30 s without a key and 50 with one. Set a free key in `TG_NVD_API_KEY`. Fetched records are cached and never re-fetched.
+- **NVD rate limits.** Only relevant if you wire `fetch_nvd` into your own flow; `tg ingest` does not call it. NVD allows 5 requests per 30 s without a key and 50 with one (`TG_NVD_API_KEY`), and `fetch_nvd` paces itself to that. The CVE record fetch that `tg ingest` does use is separate: it caches each record under `data/raw/cve/<CVE-ID>.json` and never re-fetches it, and the shared HTTP helper retries on 429 and 5xx. If a run stops on a network error, re-run it; cached records are skipped.
 - **Ollama model not pulled.** Run `ollama pull qwen3.5:9b` (or whatever `TG_LLM_MODEL` names) and make sure Ollama is running at `TG_OLLAMA_URL`.
 - **Out of memory.** Switch `TG_LLM_MODEL` to a smaller model, lower `TG_LLM_NUM_CTX`, or close other apps. Memory contention also slows extraction noticeably.
-- **Neo4j vector quantisation.** Vector indexes are created with only dimensions and cosine similarity (`src/schema.py`); quantisation is not set explicitly. Neo4j may quantise vectors by default, which can shift scores slightly.
+- **Neo4j vector quantisation.** Vector indexes are created with only dimensions and cosine similarity (`src/schema.py`); the index uses Neo4j defaults, which include quantisation in 5.x. Raw vector-index scores are not cosine: Neo4j returns `(1+cos)/2`, and `src/retrieve/hybrid.py` converts them back with `2*s - 1`. Raw scores cluster near 1.0 (for example ~0.9999), so near-duplicate scores can tie.
 - **HF offline mode.** Once the BGE models are cached, set `HF_HUB_OFFLINE=1` to stop Hugging Face network checks.
 - **Long runs on macOS.** Prefix with `caffeinate -i` so the machine does not sleep, for example `caffeinate -i uv run tg extract`. Extraction is resumable.
 
