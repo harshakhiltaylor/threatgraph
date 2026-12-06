@@ -205,7 +205,7 @@ def ask(
     with ThreatGraphService(s, fake=fake) as svc:
         res = svc.ask(question)
     a, r = res.answer, res.retrieval
-    nav_path = write_navigator(res.navigator, s) if res.navigator else None
+    nav_path = write_navigator(res.navigator, s, fake=fake) if res.navigator else None
     if as_json:
         out = {
             "question": res.question,
@@ -220,6 +220,7 @@ def ask(
             "technique_uids": sorted(r.technique_uids),
             "navigator": res.navigator,
             "navigator_path": str(nav_path) if nav_path else None,
+            **({"context": render(r.context)} if show_context else {}),
             "llm_seconds": round(res.llm_seconds, 3),
             "retrieval_ms": r.elapsed_ms,
             "elapsed_ms": res.elapsed_ms,

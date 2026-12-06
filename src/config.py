@@ -8,6 +8,21 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 Role = Literal["extract", "answer", "judge", "router"]
 
 
+MODEL_FIELDS = (
+    "llm_model",
+    "extract_model",
+    "answer_model",
+    "judge_model",
+    "router_model",
+    "embed_model",
+    "rerank_model",
+)
+
+
+def is_cloud_model(name: str | None) -> bool:
+    return name is not None and "cloud" in name.lower()
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="TG_", env_file=".env", extra="ignore"
@@ -41,18 +56,10 @@ class Settings(BaseSettings):
     context_budget_tokens: int = 12000
     min_rerank_score: float = 0.2
 
-    @field_validator(
-        "llm_model",
-        "extract_model",
-        "answer_model",
-        "judge_model",
-        "router_model",
-        "embed_model",
-        "rerank_model",
-    )
+    @field_validator(*MODEL_FIELDS)
     @classmethod
     def _no_cloud_models(cls, v: str | None) -> str | None:
-        if v is not None and "cloud" in v.lower():
+        if is_cloud_model(v):
             raise ValueError("cloud models are not allowed (zero-cost rule)")
         return v
 

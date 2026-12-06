@@ -134,3 +134,19 @@ def test_navigator_dedupes():
     layer = navigator_layer(["T1190", "T1190", "T1078"], name="x", attack_version="18")
     assert [t["techniqueID"] for t in layer["techniques"]] == ["T1078", "T1190"]
     assert layer["versions"]["attack"] == "18"
+
+
+def test_non_key_brackets_are_prose(settings):
+    ctx = _ctx(ContextItem("F1", "fact", "x"))
+    text = "APT29 [APT29] used [1] see [here](http://x) [F1]."
+    assert check_citations(text, ctx) == (["F1"], [])
+    llm = FakeLLM({"answer": text})
+    a = answer(llm, settings, "q", ctx, QType.PROFILE)
+    assert a.text == text and a.invalid_citations == []
+
+
+def test_absent_chunk_key_is_invalid_and_stripped(settings):
+    ctx = _ctx(ContextItem("F1", "fact", "x"))
+    assert check_citations("a [C:doc:X#9] b [F1]", ctx) == (["F1"], ["C:doc:X#9"])
+    a = answer(FakeLLM({"answer": "a [C:doc:X#9] b [F1]"}), settings, "q", ctx, QType.PROFILE)
+    assert a.text == "a b [F1]" and a.invalid_citations == ["C:doc:X#9"]

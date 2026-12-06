@@ -12,7 +12,7 @@ from typing import Any, Self
 from src.answer.citations import MARKER_RE
 from src.answer.generate import ABSTAIN_TEXT, Answer, answer
 from src.answer.navigator import navigator_layer
-from src.config import Settings
+from src.config import MODEL_FIELDS, Settings, is_cloud_model
 from src.db import GraphDB
 from src.embed import Embedder, HashEmbedder, Reranker, get_embedder, get_reranker
 from src.extract.resolver import AliasIndex, EntityResolver
@@ -20,7 +20,6 @@ from src.llm import LLM, FakeLLM, LLMFailure, OllamaLLM, ensure_model
 from src.retrieve.router import RetrievalResult, Retriever
 
 log = logging.getLogger(__name__)
-
 
 
 @dataclass
@@ -42,11 +41,10 @@ def load_revoked(settings: Settings) -> dict[str, str]:
 
 
 def _refuse_cloud(settings: Settings) -> None:
-    names = {settings.llm_model, settings.extract_model, settings.answer_model,
-             settings.judge_model, settings.router_model}
-    for m in names:
-        if m and "cloud" in m.lower():
-            raise RuntimeError(f"model {m!r} is a cloud model; cloud models are not allowed (zero-cost rule)")
+    for f in MODEL_FIELDS:
+        m = getattr(settings, f)
+        if is_cloud_model(m):
+            raise RuntimeError(f"{f}={m!r} is a cloud model; cloud models are not allowed (zero-cost rule)")
 
 
 def _vector_dim(db: GraphDB) -> int | None:
@@ -159,8 +157,9 @@ class ThreatGraphService:
         self.close()
 
 
-def write_navigator(layer: dict, settings: Settings) -> Path:
-    path = settings.data_dir / "processed" / "navigator_last.json"
+def write_navigator(layer: dict, settings: Settings, *, fake: bool = False) -> Path:
+    name = "navigator_fake.json" if fake else "navigator_last.json"
+    path = settings.data_dir / "processed" / name
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(layer, indent=2), encoding="utf-8")
     return path

@@ -10,9 +10,11 @@ from src.retrieve.context import Context
 
 log = logging.getLogger(__name__)
 
-# Keys: F1, Q1, P1, C:doc:AA24-193A#3, R:c:0:1. No brackets or whitespace inside.
-MARKER_RE = re.compile(r"\[([^\[\]\s]+)\]")
-_SPACED_MARKER_RE = re.compile(r" ?\[([^\[\]\s]+)\]")
+# Only context-key shapes count as citation markers: F1, Q1, P1, C:doc:AA24-193A#3, R:c:0:1.
+# Any other bracketed text ([APT29], [1], [here](url)) is prose and is left alone.
+_KEY = r"(?:[FQP]\d+|C:[^\[\]\s]+|R:c:\d+:\d+)"
+MARKER_RE = re.compile(rf"\[({_KEY})\](?!\()")
+_SPACED_MARKER_RE = re.compile(rf" ?\[({_KEY})\](?!\()")
 
 
 def check_citations(text: str, ctx: Context) -> tuple[list[str], list[str]]:
