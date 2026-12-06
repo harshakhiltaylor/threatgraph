@@ -14,34 +14,44 @@ from typing import Protocol
 
 from src.answer.generate import ABSTAIN_TEXT, CLOSED_BOOK_SYSTEM, answer
 from src.config import Settings
+from src.ids import all_ids
 from src.llm import LLM, LLMFailure
 from src.retrieve.context import Context, ContextItem, build_context, render
 from src.retrieve.hybrid import vector_search
-from src.retrieve.query_analysis import QType
 from src.retrieve.router import row_item
 from src.retrieve.text2cypher import Text2Cypher
 
-# The baselines get no question-type hint (the QType hint line says "answer directly").
-_QTYPE = QType.ID_LOOKUP
+# The baselines get no question-type line in the prompt (``answer(..., qtype=None)``).
+_QTYPE = None
 
-# ClosedBook abstention heuristic: the fixed abstention text, an empty reply, or a refusal /
-# no-knowledge phrase. Deliberately narrow: hedged answers ("I am unsure of X, but ...") are
-# attempts, not abstentions.
+# ClosedBook abstention heuristic. A reply abstains only if it is the fixed abstention text
+# (or empty), or if its FIRST sentence is a refusal / no-knowledge phrase, the whole reply is
+# short (<= _SHORT_WORDS words) and it cites no ID. A hedged answer ("I cannot verify the
+# date, but APT29 uses T1190 ...") is an attempt, not an abstention.
+_SHORT_WORDS = 40
 _REFUSAL_RE = re.compile(
-    r"(i\s+(?:do\s*not|don't|dont)\s+(?:know|have)\b"
-    r"|i\s+(?:cannot|can't|can not|am unable to|am not able to)\b"
-    r"|i'?m\s+(?:sorry|unable|not able)\b"
-    r"|i\s+am\s+(?:sorry|not\s+aware)\b"
+    r"(\bi\s+(?:do\s*not|don't|dont)\s+(?:know|have\s+(?:enough|any|sufficient|information|knowledge|data|access))"
+    r"|\bi\s+(?:cannot|can't|can\s+not|am\s+unable\s+to|am\s+not\s+able\s+to)\s+"
+    r"(?:answer|help|assist|provide|determine|find|say|comply|share|identify)"
+    r"|^\W*i'?m\s+(?:sorry|unable|not\s+able)\b|^\W*i\s+am\s+(?:sorry|not\s+aware)\b"
     r"|\bno\s+(?:information|data|knowledge)\s+(?:is\s+)?(?:available|about|on)\b"
     r"|\b(?:not|insufficient)\s+(?:enough|sufficient)\s+information\b"
     r"|\bunable\s+to\s+(?:answer|provide|find|determine)\b)",
     re.IGNORECASE,
 )
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 
 
 def detect_abstention(text: str) -> bool:
     t = (text or "").strip()
-    return not t or ABSTAIN_TEXT in t or bool(_REFUSAL_RE.search(t))
+    if not t or t == ABSTAIN_TEXT:
+        return True
+    first = _SENTENCE_END.split(t, maxsplit=1)[0]
+    return (
+        bool(_REFUSAL_RE.search(first))
+        and len(t.split()) <= _SHORT_WORDS
+        and not all_ids(t)
+    )
 
 
 @dataclass

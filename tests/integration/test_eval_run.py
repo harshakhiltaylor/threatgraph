@@ -89,7 +89,55 @@ def test_er_suite_on_small_graph(tmp_path, eval_settings, small_graph_service):
     assert {r["gold_uid"] for r in rows} <= {"G0001", "G0002"}
     assert all(r["alias"] in ("Cozy Bear", "Carbon Spider") for r in rows)
     s = (d / "summary.md").read_text()
-    assert "accuracy" in s.lower()
+    assert "accuracy" in s.lower() and "leak" in s
+    # exact values on small_graph: one held-out alias, unresolvable without vector/LLM steps
+    assert len(rows) == 1 and rows[0]["correct"] is False and rows[0]["method"] == "new"
+    assert "| 1 | 0 | 0.000 | new=1 |" in s
+
+
+def test_er_index_lacks_holdout_and_no_vector_or_llm(
+    db, small_graph, small_graph_service, monkeypatch
+):
+    from src.eval.run import _er_resolver
+
+    class Boom:
+        def __getattr__(self, name):
+            if name == "close":  # fixture teardown
+                return lambda: None
+            raise AssertionError(f"vector/LLM step used: {name}")
+
+    svc = small_graph_service
+    monkeypatch.setattr(svc, "embedder", Boom())
+    monkeypatch.setattr(svc, "llm", Boom())
+    holdout, resolver = _er_resolver(svc, db)
+    assert holdout and resolver.use_vector is False
+    for alias, uid in holdout:
+        assert resolver.index.lookup("ThreatActor", alias) == set()
+        assert resolver.index.has("ThreatActor", uid)
+        resolver.resolve(alias, "ThreatActor")  # must not touch embedder or llm
+
+
+def test_run_eval_isolates_failing_item(tmp_path, eval_settings, small_graph_service, monkeypatch):
+    from src.eval.baselines import FullSystem
+
+    orig = FullSystem.run
+    calls = {"n": 0}
+
+    def flaky(self, q):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise RuntimeError("kaboom")
+        return orig(self, q)
+
+    monkeypatch.setattr(FullSystem, "run", flaky)
+    d = run_eval(
+        eval_settings, systems=["full"], suites=["qa"], limit=4, out_dir=tmp_path,
+        service=small_graph_service, fake=True,
+    )
+    rows = [json.loads(line) for line in (d / "results.jsonl").read_text().splitlines()]
+    errs = [r for r in rows if r["status"] == "error"]
+    assert len(rows) == 4 and len(errs) == 1 and errs[0]["error"] == "kaboom"
+    assert "| full | 3 | 1 |" in (d / "summary.md").read_text()
 
 
 def test_run_eval_rejects_unknown_names(tmp_path, eval_settings):

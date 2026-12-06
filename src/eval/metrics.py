@@ -33,19 +33,17 @@ def set_prf(pred: set, gold: set) -> PRF:
     return prf_from_counts(tp, len(pred - gold), len(gold - pred))
 
 
-_HOST_SEP = r"A-Za-z0-9_-"
-
-
 def answer_ids(text: str, known_hostnames: set[str]) -> set[str]:
     """Every ID in ``text`` (``all_ids``) plus each known hostname that appears as a whole
-    token, case-insensitively. Hostnames are returned in their canonical (known) spelling."""
+    token, case-insensitively, in its canonical spelling. ``fw-01`` does not match inside
+    ``fw-010``, ``fw-01x`` or ``fw-01.corp.local`` (a trailing ``.`` before a word character
+    continues the name; a sentence-final ``fw-01.`` still matches)."""
     found = all_ids(text)
-    lowered = text.lower()
-    for host in known_hostnames:
-        if not host:
-            continue
-        if re.search(rf"(?<![{_HOST_SEP}]){re.escape(host.lower())}(?![{_HOST_SEP}])", lowered):
-            found.add(host)
+    canon = {h.lower(): h for h in known_hostnames if h}
+    if canon:
+        alt = "|".join(re.escape(h) for h in sorted(canon, key=len, reverse=True))
+        pat = re.compile(rf"(?<![\w-])({alt})(?![\w-]|\.\w)", re.IGNORECASE)
+        found |= {canon[m.group(1).lower()] for m in pat.finditer(text)}
     return found
 
 

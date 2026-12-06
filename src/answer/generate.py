@@ -59,16 +59,16 @@ class Answer:
     model: str = ""
 
 
-def build_user_prompt(question: str, ctx: Context, qtype: QType) -> str:
+def build_user_prompt(question: str, ctx: Context, qtype: QType | None) -> str:
+    """``qtype=None`` omits the question-type line (used by the baselines)."""
+    head = f"<question>\n{neutralise(question)}\n</question>\n\n{render(ctx)}"
+    if qtype is None:
+        return head
     hint = _HINTS.get(qtype, "answer directly from the context.")
-    return (
-        f"<question>\n{neutralise(question)}\n</question>\n\n"
-        f"{render(ctx)}\n\n"
-        f"Question type: {qtype.value} — {hint}"
-    )
+    return f"{head}\n\nQuestion type: {qtype.value} — {hint}"
 
 
-def answer(llm: LLM, settings: Settings, question: str, ctx: Context, qtype: QType) -> Answer:
+def answer(llm: LLM, settings: Settings, question: str, ctx: Context, qtype: QType | None) -> Answer:
     """Generate a cited answer. Empty context abstains without an LLM call; an LLM failure
     abstains with a note; invalid ``[key]`` markers are removed from the text."""
     model = settings.model_for("answer")

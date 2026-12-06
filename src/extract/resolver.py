@@ -276,7 +276,13 @@ _ADJ_SYSTEM = (
 
 
 class EntityResolver:
-    def __init__(self, db, embedder, llm, settings, alias_index: AliasIndex) -> None:
+    def __init__(
+        self, db, embedder, llm, settings, alias_index: AliasIndex, *, use_vector: bool = True
+    ) -> None:
+        # use_vector=False disables the embedding step and LLM adjudication (exact, id and
+        # fuzzy matching only); the alias-recovery eval needs it because node embeddings
+        # were built from the full alias lists.
+        self.use_vector = use_vector
         self.db = db
         self.embedder = embedder
         self.llm = llm
@@ -336,6 +342,8 @@ class EntityResolver:
         if len(cands) == 1:
             return Resolution(cands[0], label, "alias", 1.0)
         if len(cands) > 1:
+            if not self.use_vector:
+                return self._new(name, label)
             return self._adjudicate(name, type, description, label, [(c, 1.0) for c in cands])
 
         # 4. fuzzy
@@ -345,7 +353,7 @@ class EntityResolver:
                 return hit
 
         # 5. embedding (only labels with a vector index)
-        if label in EMBED_LABELS:
+        if self.use_vector and label in EMBED_LABELS:
             vec = self.embedder.embed(
                 [embedding_text(label, {"name": name, "description": description})]
             )[0]

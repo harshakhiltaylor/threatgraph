@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from collections import defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
@@ -23,7 +24,7 @@ from src.eval.baselines import (
     VectorRAG,
 )
 from src.eval.gold import QAItem, alias_holdout, load_handwritten
-from src.eval.judge import CRITERIA, judge_answer, pairwise
+from src.eval.judge import CRITERIA, judge_answer, pairwise_detailed
 from src.eval.metrics import (
     abstention_correct,
     answer_ids,
@@ -100,10 +101,18 @@ def _suite_extraction(settings: Settings) -> list[dict]:
     ]  # fmt: skip
 
 
-def _suite_er(svc, db: GraphDB) -> list[dict]:
+def _er_resolver(svc, db: GraphDB) -> tuple[list[tuple[str, str]], EntityResolver]:
+    """Hold-out pairs and a resolver whose index lacks the held-out aliases. The vector and
+    LLM steps are off: node embeddings were built from the full alias lists, so they would
+    leak the held-out aliases."""
     holdout = alias_holdout(db)
     index = AliasIndex.from_db(db).without(alias for alias, _ in holdout)
-    resolver = EntityResolver(db, svc.embedder, svc.llm, svc.settings, index)
+    resolver = EntityResolver(db, svc.embedder, svc.llm, svc.settings, index, use_vector=False)
+    return holdout, resolver
+
+
+def _suite_er(svc, db: GraphDB) -> list[dict]:
+    holdout, resolver = _er_resolver(svc, db)
     rows = []
     for alias, uid in holdout:
         try:
@@ -127,6 +136,23 @@ def _load_items(db: GraphDB, handwritten: Path) -> tuple[list[QAItem], list[QAIt
     return [i for i in ordered if i.qtype != "GLOBAL"], [i for i in ordered if i.qtype == "GLOBAL"]
 
 
+def stratified_limit(items: list[QAItem], limit: int | None) -> list[QAItem]:
+    """First ``limit`` items round-robin over templates (templates sorted by name, items by id
+    within a template), returned in id order. Deterministic; no template dominates."""
+    if limit is None or limit >= len(items):
+        return sorted(items, key=lambda i: i.id)
+    groups: dict[str, list[QAItem]] = defaultdict(list)
+    for i in sorted(items, key=lambda i: i.id):
+        groups[i.template].append(i)
+    picked: list[QAItem] = []
+    queues = [groups[t] for t in sorted(groups)]
+    while len(picked) < limit and any(queues):
+        for q in queues:
+            if q and len(picked) < limit:
+                picked.append(q.pop(0))
+    return sorted(picked, key=lambda i: i.id)
+
+
 def _hostnames(db: GraphDB) -> set[str]:
     return {r["h"] for r in db.run("MATCH (a:Asset) WHERE a.hostname IS NOT NULL RETURN a.hostname AS h")}
 
@@ -140,10 +166,8 @@ def _reference(item: QAItem) -> str | None:
 
 
 def _qa_row(system, item: QAItem, out: SystemOutput, hosts: set[str], svc) -> dict:
-    import time
-
     row: dict[str, Any] = {
-        "suite": "qa", "system": system.name, "item_id": item.id, "question": item.question,
+        "suite": "qa", "status": "ok", "system": system.name, "item_id": item.id, "question": item.question,
         "qtype": item.qtype, "template": item.template, "org_specific": item.org_specific,
         "post_cutoff": item.post_cutoff, "answer": out.answer, "abstained": out.abstained,
         "retrieved_ids": out.retrieved_ids, "llm_seconds": round(out.llm_seconds, 4),
@@ -162,6 +186,7 @@ def _qa_row(system, item: QAItem, out: SystemOutput, hosts: set[str], svc) -> di
     t0 = time.perf_counter()
     js = judge_answer(svc.llm, svc.settings, item.question, out.answer, out.context_text, _reference(item))
     row["judge_seconds"] = round(time.perf_counter() - t0, 4)
+    row["judge_failed"] = js.failed
     row.update(
         judge_correctness=js.correctness, judge_faithfulness=js.faithfulness,
         judge_relevance=js.relevance, judge_rationale=js.rationale,
@@ -171,23 +196,40 @@ def _qa_row(system, item: QAItem, out: SystemOutput, hosts: set[str], svc) -> di
     return row
 
 
+def _error_row(suite: str, system: str, item: QAItem, e: Exception) -> dict:
+    log.warning("%s/%s failed on %s: %s", suite, system, item.id, e)
+    return {
+        "suite": suite, "system": system, "item_id": item.id, "status": "error",
+        "qtype": item.qtype, "template": item.template, "org_specific": item.org_specific,
+        "post_cutoff": item.post_cutoff, "error_type": type(e).__name__, "error": str(e)[:200],
+    }  # fmt: skip
+
+
 def _suite_qa(items: list[QAItem], systems: list[Any], hosts: set[str], svc) -> list[dict]:
     rows = []
     for item in items:
         for system in systems:
-            rows.append(_qa_row(system, item, system.run(item.question), hosts, svc))
+            try:
+                rows.append(_qa_row(system, item, system.run(item.question), hosts, svc))
+            except Exception as e:  # noqa: BLE001 - one bad item must not end the run
+                rows.append(_error_row("qa", system.name, item, e))
     return rows
 
 
 def _suite_global(items: list[QAItem], svc) -> list[dict]:
     full, vec = _build_system("full", svc), _build_system("vector_rag", svc)
+    name = "full_vs_vector_rag"
     rows = []
     for item in items:
-        a, b = full.run(item.question), vec.run(item.question)
-        wins = pairwise(svc.llm, svc.settings, item.question, a.answer, b.answer)
+        try:
+            a, b = full.run(item.question), vec.run(item.question)
+            wins, failures = pairwise_detailed(svc.llm, svc.settings, item.question, a.answer, b.answer)
+        except Exception as e:  # noqa: BLE001 - one bad item must not end the run
+            rows.append(_error_row("global", name, item, e))
+            continue
         rows.append(
-            {"suite": "global", "system": "full_vs_vector_rag", "item_id": item.id,
-             "question": item.question, "win_rates": wins,
+            {"suite": "global", "system": name, "status": "ok", "item_id": item.id,
+             "question": item.question, "win_rates": wins, "pairwise_failures": failures,
              "llm_seconds": round(a.llm_seconds + b.llm_seconds, 4),
              "elapsed_ms": a.elapsed_ms + b.elapsed_ms}
         )  # fmt: skip
@@ -212,7 +254,14 @@ def _f(v: float | None, nd: int = 3) -> str:
 
 
 def _qa_table(rows: list[dict], systems: list[str], group: str | None) -> list[str]:
-    head = "| " + ("group | " if group else "") + "system | n | P | R | F1 | R@5 | R@10 | MRR | judge corr | judge faith | judge rel | abstain acc (unanswerable) | false abstain (answerable) | llm s | mean ms |"
+    """One row per (group, system). Metric means use ``status == "ok"`` rows only; ``errors``
+    counts the rest. closed_book has no retrieval or context, so R@k, MRR and judge faith
+    show ``-`` for it."""
+    head = (
+        "| " + ("group | " if group else "")
+        + "system | n | errors | P | R | F1 | R@5 | R@10 | MRR | judge corr | judge faith | judge rel"
+        " | judge fails | abstain acc (unanswerable) | false abstain (answerable) | llm s | mean ms |"
+    )  # fmt: skip
     ncols = head.count("|") - 1
     out = [head, "|" + "---|" * ncols]
     keyed: dict[tuple, list[dict]] = defaultdict(list)
@@ -220,24 +269,42 @@ def _qa_table(rows: list[dict], systems: list[str], group: str | None) -> list[s
         keyed[(str(r[group]) if group else "", r["system"])].append(r)
     for g in sorted({k[0] for k in keyed}):
         for s in systems:
-            rs = keyed.get((g, s))
-            if not rs:
+            allr = keyed.get((g, s))
+            if not allr:
                 continue
+            rs = [r for r in allr if r["status"] == "ok"]
+            errs = len(allr) - len(rs)
+            cb = s == "closed_book"
             un = [r for r in rs if r["unanswerable"]]
             an = [r for r in rs if not r["unanswerable"]]
             cells = [
-                s, str(len(rs)), _f(_mean(rs, "precision")), _f(_mean(rs, "recall")),
-                _f(_mean(rs, "f1")), _f(_mean(rs, "recall_at_5")), _f(_mean(rs, "recall_at_10")),
-                _f(_mean(rs, "mrr")),
+                s, str(len(rs)), str(errs), _f(_mean(rs, "precision")), _f(_mean(rs, "recall")),
+                _f(_mean(rs, "f1")),
+                "-" if cb else _f(_mean(rs, "recall_at_5")),
+                "-" if cb else _f(_mean(rs, "recall_at_10")),
+                "-" if cb else _f(_mean(rs, "mrr")),
                 _f(_judged(rs, "judge_correctness"), 2),
-                _f(_judged(rs, "judge_faithfulness"), 2), _f(_judged(rs, "judge_relevance"), 2),
+                "-" if cb else _f(_judged(rs, "judge_faithfulness"), 2),
+                _f(_judged(rs, "judge_relevance"), 2),
+                str(sum(r["judge_failed"] for r in rs)),
                 _f(sum(r["abstention_correct"] for r in un) / len(un)) if un else "-",
                 _f(sum(not r["abstention_correct"] for r in an) / len(an)) if an else "-",
                 f"{sum(r['llm_seconds'] + r['judge_seconds'] for r in rs):.1f}",
-                f"{sum(r['elapsed_ms'] for r in rs) / len(rs):.0f}",
+                f"{sum(r['elapsed_ms'] for r in rs) / len(rs):.0f}" if rs else "-",
             ]  # fmt: skip
             out.append("| " + ("" if not group else f"{g} | ") + " | ".join(cells) + " |")
     return out
+
+
+_QA_NOTES = [
+    "Notes:",
+    "- P, R, F1 are macro means over items with non-empty gold answers; items without gold are skipped.",
+    "- R@5, R@10 and MRR are means over items with gold support; closed_book has no retrieval (`-`).",
+    "- Judge scores ignore 0 (not judged: no reference, or the judge failed); `judge fails` counts failures.",
+    "- Judge faithfulness is `-` for closed_book (no context to be faithful to).",
+    "- vector_rag and t2c_only prompts carry no question-type line; full keeps its real type hint.",
+    "- Items that raised are not scored; `errors` counts them per system.",
+]
 
 
 def _summary(rows: list[dict], systems: list[str], suites: list[str], limit: int | None) -> str:
@@ -266,20 +333,26 @@ def _summary(rows: list[dict], systems: list[str], suites: list[str], limit: int
                 methods[r["method"]] += 1
             L += ["| held-out aliases | correct | accuracy | methods |", "|---|---|---|---|",
                   f"| {n} | {ok} | {_f(ok / n) if n else 'n/a'} | "
-                  + (", ".join(f"{k}={v}" for k, v in sorted(methods.items())) or "-") + " |"]  # fmt: skip
+                  + (", ".join(f"{k}={v}" for k, v in sorted(methods.items())) or "-") + " |",
+                  "", ("Note: held-out aliases are removed from the alias index. The vector and LLM steps"
+                  " are disabled for this suite because node embeddings were built from the full alias"
+                  " lists and would leak the held-out aliases; accuracy is exact, id and fuzzy"
+                  " matching only.")]  # fmt: skip
         elif suite == "qa":
             L += _qa_table(rs, systems, None)
             for g in ("template", "org_specific", "post_cutoff"):
                 L += ["", f"### qa by {g}", ""] + _qa_table(rs, systems, g)
+            L += [""] + _QA_NOTES
         elif suite == "global":
+            ok = [r for r in rs if r["status"] == "ok"]
             if not rs:
                 L += ["No GLOBAL items."]
             else:
                 L += ["Win rate of full vs vector_rag (mean over items; ties 0.5).", "",
-                      "| system | n | " + " | ".join(CRITERIA) + " |",
-                      "|---|---|" + "---|" * len(CRITERIA)]  # fmt: skip
-                L += ["| full | " + str(len(rs)) + " | "
-                      + " | ".join(_f(sum(r["win_rates"][c] for r in rs) / len(rs), 2) for c in CRITERIA) + " |"]  # fmt: skip
+                      "| system | n | errors | pairwise judge failures | " + " | ".join(CRITERIA) + " |",
+                      "|---|---|---|---|" + "---|" * len(CRITERIA)]  # fmt: skip
+                L += ["| full | " + f"{len(ok)} | {len(rs) - len(ok)} | {sum(r['pairwise_failures'] for r in ok)} | "
+                      + " | ".join(_f(sum(r["win_rates"][c] for r in ok) / len(ok), 2) if ok else "-" for c in CRITERIA) + " |"]  # fmt: skip
         L.append("")
     total = sum(r.get("llm_seconds", 0) + r.get("judge_seconds", 0) for r in rows)
     L += [f"Total LLM seconds: {total:.1f}", ""]
@@ -308,8 +381,8 @@ def run_eval(
 ) -> Path:
     """Run ``suites`` for ``systems`` and write the results. ``service`` injects a
     ``ThreatGraphService`` (not closed here); otherwise one is built with ``fake``. The
-    ``global`` suite always uses ``full`` and ``vector_rag``. ``limit`` keeps the first N items
-    in sorted id order, separately for the qa and global suites."""
+    ``global`` suite always uses ``full`` and ``vector_rag``. ``limit`` keeps N items
+    (round-robin over templates, id order within each), separately for qa and global."""
     systems = check_names(list(systems), ALL_SYSTEMS, "system")
     suites = check_names(list(suites), ALL_SUITES, "suite")
     if service is not None:
@@ -330,7 +403,8 @@ def _run(settings, svc, systems, suites, limit, out_dir, handwritten) -> Path:
     if "qa" in suites or "global" in suites:
         qa_items, global_items = _load_items(db, handwritten)
         if limit is not None:
-            qa_items, global_items = qa_items[:limit], global_items[:limit]
+            qa_items = stratified_limit(qa_items, limit)
+            global_items = stratified_limit(global_items, limit)
         if "qa" in suites:
             built = [_build_system(n, svc) for n in systems]
             rows += _suite_qa(qa_items, built, _hostnames(db), svc)

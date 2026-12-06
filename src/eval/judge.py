@@ -32,6 +32,7 @@ class JudgeScores:
     faithfulness: int
     relevance: int
     rationale: str
+    failed: bool = False
 
 
 class _JudgeOut(BaseModel):
@@ -96,7 +97,7 @@ def judge_answer(
         )
     except (LLMFailure, ValidationError) as e:
         log.warning("judge failed: %s", e)
-        return JudgeScores(0, 0, 0, f"judge failed: {e}")
+        return JudgeScores(0, 0, 0, f"judge failed: {e}", failed=True)
     return JudgeScores(
         correctness=_clamp(out.correctness) if reference is not None else 0,
         faithfulness=_clamp(out.faithfulness),
@@ -107,9 +108,9 @@ def judge_answer(
 
 def _one_order(
     llm: LLM, question: str, first: str, second: str, criteria: tuple[str, ...]
-) -> dict[str, str]:
-    """Verdicts keyed by criterion, as ``"first"``, ``"second"`` or ``"tie"``. A failed call
-    or a missing criterion is a tie."""
+) -> tuple[dict[str, str], bool]:
+    """``(verdicts, failed)``; verdicts keyed by criterion as ``"first"``, ``"second"`` or
+    ``"tie"``. A failed call or a missing criterion is a tie; ``failed`` flags the call."""
     user = (
         f"<question>\n{neutralise(question)}\n</question>\n\n"
         f"<answer_a>\n{neutralise(_clip(first, _ANSWER_CHARS))}\n</answer_a>\n\n"
@@ -117,15 +118,17 @@ def _one_order(
         f"Criteria: {', '.join(criteria)}"
     )
     verdicts: dict[str, str] = {}
+    failed = False
     try:
         out = llm.structured(system=_PAIR_SYSTEM, user=user, schema=_PairOut, role="judge")
         for v in out.verdicts:
             verdicts.setdefault(v.criterion.strip().lower(), v.winner)
     except (LLMFailure, ValidationError) as e:
         log.warning("pairwise judge failed: %s", e)
+        failed = True
     return {
         c: {"A": "first", "B": "second"}.get(verdicts.get(c, "tie"), "tie") for c in criteria
-    }
+    }, failed
 
 
 def pairwise(
@@ -136,12 +139,24 @@ def pairwise(
     b: str,
     criteria: tuple[str, ...] = CRITERIA,
 ) -> dict[str, float]:
-    """Win rate of ``a`` over ``b`` per criterion. Judged twice, (a, b) then (b, a); each
+    return pairwise_detailed(llm, settings, question, a, b, criteria)[0]
+
+
+def pairwise_detailed(
+    llm: LLM,
+    settings: Settings,
+    question: str,
+    a: str,
+    b: str,
+    criteria: tuple[str, ...] = CRITERIA,
+) -> tuple[dict[str, float], int]:
+    """``(win rates, failed judge calls 0-2)``. Win rate of ``a`` over ``b`` per criterion. Judged twice, (a, b) then (b, a); each
     verdict is mapped back to ``a``'s perspective (win 1, tie 0.5, loss 0) and averaged, so a
     purely position-biased judge scores exactly 0.5."""
-    o1 = _one_order(llm, question, a, b, criteria)
-    o2 = _one_order(llm, question, b, a, criteria)
+    o1, f1 = _one_order(llm, question, a, b, criteria)
+    o2, f2 = _one_order(llm, question, b, a, criteria)
     score = {"first": 1.0, "tie": 0.5, "second": 0.0}
     # order 2 swaps the roles: its "first" is b
     flip = {"first": "second", "second": "first", "tie": "tie"}
-    return {c: (score[o1[c]] + score[flip[o2[c]]]) / 2 for c in criteria}
+    wins = {c: (score[o1[c]] + score[flip[o2[c]]]) / 2 for c in criteria}
+    return wins, int(f1) + int(f2)
