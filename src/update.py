@@ -14,8 +14,8 @@ files); a missing key skips that stage, so without ``advisories`` no discovery h
 
 Staleness is edge-only: a community goes stale when a member is an endpoint of an edge
 written or changed (``updated_at``) since the watermark. Node-only changes (EPSS scores,
-``in_kev`` flags) never mark communities stale. The watermark is the ``(:UpdateState
-{uid: "update"})`` node's ``last_completed_start``; it is advanced only after reports and
+``in_kev`` flags) never mark communities stale. The watermark is ``last_completed_start`` in
+``data/processed/update_state.json`` (not a graph node: the label set is fixed); it is advanced only after reports and
 embeddings succeeded, to the instant just before the final ``mark_stale`` (not the run
 start: edges written by this run would otherwise be re-flagged by the next one, breaking
 idempotence). Stale flags are written right after the reloads and again after extraction,
@@ -37,7 +37,9 @@ but cannot get a report, so counting them would break
 
 from __future__ import annotations
 
+import json
 import logging
+import os
 import re
 import shutil
 from dataclasses import asdict, dataclass
@@ -58,7 +60,7 @@ from src.graph.reports import (
     generate_reports,
 )
 from src.graphmodel import GraphBatch
-from src.ingest.cve import parse_cve_record
+from src.ingest.cve import parse_cve_records
 from src.ingest.download import download_source, fetch_epss
 from src.ingest.epss import parse_epss
 from src.ingest.kev import parse_kev, resolve_kev_products
@@ -124,9 +126,9 @@ def _reload_sources(settings: Settings, db: GraphDB, offline: dict[str, Path] | 
     else:
         kev = parse_kev(kev_path)
         ids = sorted({n.uid for n in kev.nodes if n.label == "Vulnerability"})
-        cve = GraphBatch()
-        for path in cve_paths(ids, settings, offline).values():
-            cve.extend(parse_cve_record(path))
+        cve, cve_failed = parse_cve_records(cve_paths(ids, settings, offline))
+        if cve_failed:
+            log.warning("update: %d CVE records unparseable, skipped", cve_failed)
         stages = [cve, resolve_kev_products(kev, cve)]
         load_batch(db, GraphBatch([n for b in stages for n in b.nodes], []))
         load_batch(db, GraphBatch([], [e for b in stages for e in b.edges]))
@@ -193,7 +195,31 @@ def mark_stale(db: GraphDB, start) -> int:
     return len(uids) + ancestors
 
 
-_WATERMARK_Q = "MATCH (u:UpdateState {uid: 'update'}) RETURN u.last_completed_start AS t"
+def _state_path(settings: Settings) -> Path:
+    return settings.data_dir / "processed" / "update_state.json"
+
+
+def _read_watermark(settings: Settings, db: GraphDB):
+    """Stored ``last_completed_start`` as a Neo4j datetime, or None. Kept in a JSON file, not
+    in the graph, so the graph carries exactly the schema's labels."""
+    path = _state_path(settings)
+    if not path.exists():
+        return None
+    try:
+        text = json.loads(path.read_text(encoding="utf-8")).get("last_completed_start")
+    except (json.JSONDecodeError, AttributeError):
+        return None
+    if not text:
+        return None
+    return db.run("RETURN datetime($s) AS t", s=text)[0]["t"]
+
+
+def _write_watermark(settings: Settings, text: str) -> None:
+    path = _state_path(settings)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps({"last_completed_start": text}), encoding="utf-8")
+    os.replace(tmp, path)
 
 
 def _doc_uids(db: GraphDB) -> set[str]:
@@ -210,8 +236,8 @@ def run_update(
     mark_done: bool = True,
 ) -> UpdateStats:
     start = db.run("RETURN datetime() AS t")[0]["t"]
-    stored = db.run(_WATERMARK_Q)
-    since = stored[0]["t"] if stored and stored[0]["t"] is not None else start
+    stored = _read_watermark(settings, db)
+    since = stored if stored is not None else start
     st = UpdateStats()
 
     kev_before = _kev_uids(db)
@@ -240,7 +266,7 @@ def run_update(
             settings, db, llm, embedder, doc_uids=[*created, *retry], mark_done=mark_done
         )
 
-    done_at = db.run("RETURN datetime() AS t")[0]["t"]
+    done_at = db.run("RETURN toString(datetime()) AS t")[0]["t"]
     flagged = mark_stale(db, since)
     st.stale_communities = db.run(
         "MATCH (c:Community) WHERE c.size >= $min AND (c.title IS NULL OR c.stale = true) "
@@ -253,5 +279,5 @@ def run_update(
     embed_reported_communities(db, embedder)
     embed_nodes(db, embedder, [x for x in VECTOR_LABELS if x != "Community"], only_missing=True)
     drop_projection(db)  # the tg_ppr projection predates this run's graph changes
-    db.run("MERGE (u:UpdateState {uid: 'update'}) SET u.last_completed_start = $t", t=done_at)
+    _write_watermark(settings, done_at)
     return st

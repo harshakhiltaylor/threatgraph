@@ -56,7 +56,7 @@ Prerequisites: Python 3.12 with [uv](https://docs.astral.sh/uv/), Docker, and [O
 ```bash
 uv sync
 cp .env.example .env            # set TG_NEO4J_PASSWORD
-docker compose up -d            # Neo4j 5.26 + GDS plugin on :7474 / :7687
+docker compose up -d            # Neo4j 5.26 + GDS plugin on 127.0.0.1:7474 / :7687 (localhost only)
 ollama pull qwen3.5:9b
 
 uv run tg init-db               # constraints, indexes, Sector / Country seeds

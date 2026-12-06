@@ -89,7 +89,7 @@ def tab_ask(svc) -> None:
     res = st.session_state.get("ask_result")
     if res is None:
         return
-    st.markdown(res.answer.text)
+    st.markdown(components.safe_answer_markdown(res.answer.text))
     if res.answer.citations:
         st.caption("Citations: " + ", ".join(f"`{c}`" for c in res.answer.citations))
     if res.answer.invalid_citations:

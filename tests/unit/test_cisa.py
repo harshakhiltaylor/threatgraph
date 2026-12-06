@@ -200,3 +200,21 @@ def test_save_gold_text_ids_file(tmp_settings):
     assert json.loads((proc / "gold_text_ids.json").read_text()) == {
         "AA24-001A": ["T1059.001"]
     }
+
+
+def test_save_gold_merges_existing_docs(tmp_settings):
+    save_gold([_adv("AA24-001A", {"T1059.001"}), _adv("AA24-002A", {"T1566"})], tmp_settings)
+    save_gold([_adv("AA24-003A", {"T1190"})], tmp_settings)
+    path = tmp_settings.data_dir / "processed" / "gold_techniques.json"
+    assert json.loads(path.read_text()) == {
+        "AA24-001A": ["T1059.001"],
+        "AA24-002A": ["T1566"],
+        "AA24-003A": ["T1190"],
+    }
+    save_gold([_adv("AA24-001A", {"T1003"})], tmp_settings)  # re-process A only
+    got = json.loads(path.read_text())
+    assert got["AA24-001A"] == ["T1003"]
+    assert got["AA24-002A"] == ["T1566"] and got["AA24-003A"] == ["T1190"]
+    save_gold([], tmp_settings)  # empty update keeps everything
+    assert len(json.loads(path.read_text())) == 3
+    assert len(json.loads((path.parent / "gold_text_ids.json").read_text())) == 3

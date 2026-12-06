@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 
 from src.answer.citations import check_citations, log_unsupported_ids, strip_invalid
 from src.config import Settings
+from src.graph.reports import est_tokens
 from src.llm import LLM, LLMFailure
 from src.retrieve.context import Context, neutralise, render
 from src.retrieve.query_analysis import QType
@@ -50,6 +51,25 @@ _HINTS = {
 }
 
 
+ANSWER_MAX_TOKENS = 1536
+_CTX_MARGIN = 512  # same margin as src.graph.reports / global_search
+_PROMPT_SLACK_CHARS = 600  # question-type hint, section wrappers, citation instructions
+
+
+def answer_context_budget(settings: Settings, question: str) -> int:
+    """Context budget (in ``approx_tokens`` units) such that system + question + context +
+    ``ANSWER_MAX_TOKENS`` fits ``llm_num_ctx``. Mirrors the reports/global-search derivation:
+    the room is computed with the conservative len/3 estimate, then converted to the
+    len/4 units that ``build_context`` counts in."""
+    room = (
+        settings.llm_num_ctx
+        - ANSWER_MAX_TOKENS
+        - est_tokens(ANSWER_SYSTEM + question + "x" * _PROMPT_SLACK_CHARS)
+        - _CTX_MARGIN
+    )
+    return max(0, min(settings.context_budget_tokens, room * 3 // 4))
+
+
 @dataclass
 class Answer:
     text: str
@@ -76,7 +96,10 @@ def answer(llm: LLM, settings: Settings, question: str, ctx: Context, qtype: QTy
         return Answer(text=ABSTAIN_TEXT, abstained=True, model=model)
     try:
         raw = llm.text(
-            system=ANSWER_SYSTEM, user=build_user_prompt(question, ctx, qtype), role="answer"
+            system=ANSWER_SYSTEM,
+            user=build_user_prompt(question, ctx, qtype),
+            role="answer",
+            max_tokens=ANSWER_MAX_TOKENS,
         )
     except LLMFailure as e:
         return Answer(

@@ -18,7 +18,13 @@ from src.corpus.chunk import run_corpus
 from src.db import GraphDB
 from src.embed import HashEmbedder, get_embedder
 from src.extract.models import ChunkExtraction
-from src.extract.pipeline import EVAL_FILE, VARIANTS, ExtractionAborted, run_extraction
+from src.extract.pipeline import (
+    EVAL_FILE,
+    EVAL_FILE_FAKE,
+    VARIANTS,
+    ExtractionAborted,
+    run_extraction,
+)
 from src.extract.technique_linker import LinkDecision
 from src.graph.reports import fake_enrich_llm, run_enrich
 from src.ingest.download import SOURCES, download_source
@@ -360,7 +366,8 @@ def extract(
         t.add_row("s/link batch", f"{st.link_seconds / st.link_calls:.1f}")
     console.print(t)
 
-    ev = json.loads((s.data_dir / "processed" / EVAL_FILE).read_text(encoding="utf-8"))
+    ev_name = EVAL_FILE_FAKE if fake else EVAL_FILE
+    ev = json.loads((s.data_dir / "processed" / ev_name).read_text(encoding="utf-8"))
     e = Table(title=f"Technique eval ({ev['docs_evaluated']} docs with gold)")
     for col in ("variant", "micro P", "micro R", "micro F1", "macro F1", "recall non-literal"):
         e.add_column(col, justify="right")

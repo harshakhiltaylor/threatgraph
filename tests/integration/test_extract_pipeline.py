@@ -441,6 +441,15 @@ def test_eval_json_shape(db, tmp_settings, seeded_corpus):
     assert ev["stats"]["failed"] == 0 and "dropped_ungrounded" in ev["stats"]
 
 
+def test_fake_run_writes_separate_eval_file(db, tmp_settings, seeded_corpus):
+    proc = tmp_settings.data_dir / "processed"
+    run(tmp_settings, db, make_llm(), mark_done=False)  # smoke run
+    assert (proc / "extraction_eval_fake.json").exists()
+    assert not (proc / "extraction_eval.json").exists()
+    run(tmp_settings, db, make_llm())
+    assert (proc / "extraction_eval.json").exists()
+
+
 def test_eval_with_no_documents_has_no_averages(db, tmp_settings, seeded_corpus):
     run(tmp_settings, db, make_llm(), doc_uids=[DOC_B])
     ev = json.loads((tmp_settings.data_dir / "processed" / "extraction_eval.json").read_text())

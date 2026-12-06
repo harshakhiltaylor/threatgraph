@@ -207,14 +207,16 @@ def test_failed_run_edges_flagged_and_regenerated_next_run(db, update_env, monke
         run_update(s, db, fake_update_llm(), HashEmbedder(32), offline_paths=p)
     # flags persisted although the run died; no watermark stored
     assert _titles(db)["c:0:1"][1] is True and _titles(db)["c:1:1"][1] is True
-    assert db.run("MATCH (u:UpdateState) RETURN count(u) AS n")[0]["n"] == 0
+    assert not (s.data_dir / "processed" / "update_state.json").exists()
     monkeypatch.setattr(update, "run_extraction", real)
     st = run_update(s, db, fake_update_llm(), HashEmbedder(32), offline_paths=p)
     t = _titles(db)
     assert t["c:0:1"][1] is False and t["c:1:1"] == ("Fake community report", False)
     assert st.reports_regenerated == st.stale_communities >= 2
     assert st.new_kev == 0  # the crashed run had already loaded it
-    assert db.run("MATCH (u:UpdateState) RETURN u.last_completed_start AS t")[0]["t"] is not None
+    state = json.loads((s.data_dir / "processed" / "update_state.json").read_text())
+    assert state["last_completed_start"]
+    assert db.run("MATCH (u:UpdateState) RETURN count(u) AS n")[0]["n"] == 0
     third = run_update(s, db, fake_update_llm(), HashEmbedder(32), offline_paths=p)
     assert (third.new_kev, third.new_docs, third.stale_communities) == (0, 0, 0)
 

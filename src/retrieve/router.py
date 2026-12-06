@@ -65,6 +65,7 @@ from typing import TYPE_CHECKING, Any
 
 from neo4j.exceptions import Neo4jError
 
+from src.answer.generate import answer_context_budget
 from src.corpus.chunk import approx_tokens
 from src.ids import id_kind
 from src.llm import LLMFailure
@@ -273,7 +274,7 @@ class Retriever:
             handler(question, a, bag, trace)
 
         facts = bag.primary + sorted(bag.local, key=lambda f: -f.score)
-        budget = self.settings.context_budget_tokens
+        budget = answer_context_budget(self.settings, question)
         ctx = build_context(
             facts=facts,
             chunks=bag.chunks,

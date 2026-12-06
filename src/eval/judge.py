@@ -7,6 +7,7 @@ Always ``role="judge"``; the judge model is ``settings.judge_model`` (falling ba
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 from typing import Literal
 
@@ -14,7 +15,21 @@ from pydantic import BaseModel, ValidationError
 
 from src.config import Settings
 from src.llm import LLM, LLMFailure
-from src.retrieve.context import neutralise
+from src.retrieve.context import neutralise as _neutralise_base
+
+_JUDGE_TAG_RE = re.compile(
+    r"</?\s*(?:question|reference|context|answer|answer_a|answer_b)\b[^>]*>", re.IGNORECASE
+)
+
+
+def neutralise(text: str) -> str:
+    """Strip the shared delimiter tags plus the judge's own (``<context>``, ``<reference>``,
+    ``<answer>``, ``<answer_a>``, ``<answer_b>``) until none is left."""
+    while True:
+        new = _JUDGE_TAG_RE.sub("", _neutralise_base(text))
+        if new == text:
+            return text
+        text = new
 
 log = logging.getLogger(__name__)
 

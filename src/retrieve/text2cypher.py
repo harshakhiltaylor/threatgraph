@@ -23,7 +23,7 @@ log = logging.getLogger(__name__)
 Status = Literal["ok", "empty", "invalid", "rejected", "error"]
 
 FORBIDDEN = re.compile(
-    r"\b(CREATE|MERGE|DELETE|DETACH|SET|REMOVE|DROP|LOAD\s+CSV|FOREACH|CALL\s+(dbms|db\.(create|drop)|gds\.[a-z.]*\.(write|mutate)|apoc))\b",
+    r"\b(CREATE|INSERT|MERGE|DELETE|DETACH|SET|REMOVE|DROP|LOAD\s+CSV|FOREACH|CALL\s+(dbms|db\.(create|drop)|gds\.[a-z.]*\.(write|mutate)|apoc))\b",
     re.IGNORECASE,
 )
 ALLOWED_PROCEDURES_DISPLAY = (

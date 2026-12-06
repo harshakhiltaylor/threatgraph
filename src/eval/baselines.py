@@ -12,7 +12,12 @@ import time
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from src.answer.generate import ABSTAIN_TEXT, CLOSED_BOOK_SYSTEM, answer
+from src.answer.generate import (
+    ABSTAIN_TEXT,
+    CLOSED_BOOK_SYSTEM,
+    answer,
+    answer_context_budget,
+)
 from src.config import Settings
 from src.ids import all_ids
 from src.llm import LLM, LLMFailure
@@ -127,7 +132,7 @@ class VectorRAG:
         hits = vector_search(self.db, self.embedder, question, "chunk_emb", self.k)
         ctx = build_context(
             facts=[], chunks=hits, reports=[], points=[], rows=[],
-            budget_tokens=self.settings.context_budget_tokens,
+            budget_tokens=answer_context_budget(self.settings, question),
         )  # fmt: skip
         return _from_context(question, self.llm, self.settings, ctx, t0)
 
@@ -150,7 +155,7 @@ class GraphOnlyT2C:
         )  # not ok: empty context, so answer() abstains without a call
         ctx = build_context(
             facts=[], chunks=[], reports=[], points=[], rows=rows,
-            budget_tokens=self.settings.context_budget_tokens,
+            budget_tokens=answer_context_budget(self.settings, question),
         )  # fmt: skip
         return _from_context(question, self.llm, self.settings, ctx, t0, pre)
 

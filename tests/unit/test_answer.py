@@ -150,3 +150,28 @@ def test_absent_chunk_key_is_invalid_and_stripped(settings):
     assert check_citations("a [C:doc:X#9] b [F1]", ctx) == (["F1"], ["C:doc:X#9"])
     a = answer(FakeLLM({"answer": "a [C:doc:X#9] b [F1]"}), settings, "q", ctx, QType.PROFILE)
     assert a.text == "a b [F1]" and a.invalid_citations == ["C:doc:X#9"]
+
+
+def test_answer_passes_own_max_tokens(settings):
+    from src.answer.generate import ANSWER_MAX_TOKENS
+
+    llm = FakeLLM({"answer": "ok [C:A#0]"})
+    ctx = _ctx(ContextItem("C:A#0", "chunk", "text"))
+    answer(llm, settings, "q", ctx, QType.OUT_OF_SCOPE)
+    assert llm.calls[0]["max_tokens"] == ANSWER_MAX_TOKENS == 1536
+
+
+def test_answer_context_budget_fits_num_ctx(settings):
+    from src.answer.generate import ANSWER_MAX_TOKENS, answer_context_budget
+    from src.graph.reports import est_tokens
+
+    q = "what techniques does APT29 use? " * 20
+    full = settings.model_copy(update={"llm_num_ctx": 16384})
+    b = answer_context_budget(full, q)
+    assert 0 < b < full.context_budget_tokens  # 12000 does not fit 16384 with the answer
+    worst_ctx_chars = b * 4  # build_context counts len/4
+    assert est_tokens(ANSWER_SYSTEM + q) + worst_ctx_chars // 3 + ANSWER_MAX_TOKENS <= 16384
+    tiny = settings.model_copy(update={"llm_num_ctx": 4096})
+    assert answer_context_budget(tiny, q) < b
+    none = settings.model_copy(update={"llm_num_ctx": 1000})
+    assert answer_context_budget(none, q) == 0

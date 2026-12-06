@@ -64,6 +64,7 @@ def is_transport_failure(f: LLMFailure) -> bool:
         return True
     return f.reason == "http_error" and not _CLIENT_ERROR.match(f.detail or "")
 EVAL_FILE = "extraction_eval.json"
+EVAL_FILE_FAKE = "extraction_eval_fake.json"  # smoke runs never touch the real file
 NEW_NODE_EMBED_LABELS = ["ThreatActor", "Software"]
 VARIANTS = ("combined", "regex_only", "llm_only")
 
@@ -295,7 +296,11 @@ def _prf_dict(p: PRF, recall_nonliteral: float | None) -> dict:
 
 
 def evaluate(
-    db: GraphDB, settings: Settings, stats: ExtractionStats | None = None, graph: dict | None = None
+    db: GraphDB,
+    settings: Settings,
+    stats: ExtractionStats | None = None,
+    graph: dict | None = None,
+    fake: bool = False,
 ) -> dict:
     """Score every extracted document with non-empty gold; write ``extraction_eval.json``."""
     docs = db.run(_DOCS_Q)
@@ -350,7 +355,7 @@ def evaluate(
         "stats": stats.as_dict() if stats is not None else None,
         "graph": graph,
     }
-    path = settings.data_dir / "processed" / EVAL_FILE
+    path = settings.data_dir / "processed" / (EVAL_FILE_FAKE if fake else EVAL_FILE)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(out, indent=2, sort_keys=True), encoding="utf-8")
     return out
@@ -544,5 +549,5 @@ def run_extraction(
     st.seconds = time.perf_counter() - t_start
     log.info("extraction done: %s", st.summary())
     log.info("resolver: %s", dict(resolver.stats))
-    evaluate(db, settings, st, graph_summary(db))
+    evaluate(db, settings, st, graph_summary(db), fake=not mark_done)
     return st

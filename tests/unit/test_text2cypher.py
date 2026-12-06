@@ -59,6 +59,8 @@ def test_adds_limit(make_t2c):
     "cypher",
     [
         "CREATE (:X)",
+        "INSERT (:X)",
+        "MATCH (n) INSERT (n)-[:R]->(:X)",
         "MATCH (n) MERGE (m:X)",
         "MATCH (n) DELETE n",
         "MATCH (n) DETACH DELETE n",

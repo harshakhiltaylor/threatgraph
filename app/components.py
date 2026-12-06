@@ -73,6 +73,26 @@ def md_escape(text: Any) -> str:
     return _MD_SPECIAL.sub(r"\\\1", str(text))
 
 
+_CDN_LINK = re.compile(r"<link\b[^>]*\bhref=[\"']https?://[^>]*>", re.IGNORECASE | re.DOTALL)
+_CDN_SCRIPT = re.compile(
+    r"<script\b[^>]*\bsrc=[\"']https?://[^>]*>\s*</script>", re.IGNORECASE | re.DOTALL
+)
+_MD_IMAGE = re.compile(r"!\[([^\]]*)\]\([^)]*\)")
+_MD_AUTOLINK = re.compile(r"<https?://[^>\s]*>", re.IGNORECASE)
+_MD_REF_IMAGE = re.compile(r"!\[([^\]]*)\]\[[^\]]*\]")
+_RAW_URL = re.compile(r"(?<![(\[])https?://[^\s)\]>]+", re.IGNORECASE)
+
+
+def safe_answer_markdown(text: str) -> str:
+    """LLM answer text made safe for st.markdown: Markdown images (which the browser would
+    fetch at render time) are replaced by their alt text, and raw or auto-linked http(s) URLs
+    are removed. ``[text](url)`` links stay (they are only fetched on click)."""
+    text = _MD_IMAGE.sub(r"\1", text)
+    text = _MD_REF_IMAGE.sub(r"\1", text)
+    text = _MD_AUTOLINK.sub("", text)
+    return _RAW_URL.sub("", text)
+
+
 def subgraph_html(db: Any, uids: set[str], max_nodes: int = 60) -> str:
     """pyvis HTML of the nodes in ``uids`` and the edges among them (at most
     ``max_nodes`` nodes). Nodes are coloured by label; edges not authoritative
@@ -108,7 +128,10 @@ def subgraph_html(db: Any, uids: set[str], max_nodes: int = 60) -> str:
             title=html.escape(str(r.get("rel") or "")),
             dashes=not r.get("authoritative", False),
         )
-    return net.generate_html(notebook=False)
+    # pyvis 0.3.2 emits Bootstrap <link>/<script> from a CDN even with in_line resources
+    page = net.generate_html(notebook=False)
+    page = _CDN_LINK.sub("", page)
+    return _CDN_SCRIPT.sub("", page)
 
 
 def exposure_df(rows: list[dict]) -> pd.DataFrame:

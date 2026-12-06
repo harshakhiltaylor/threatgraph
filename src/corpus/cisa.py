@@ -5,6 +5,7 @@ section text so extraction evaluation cannot simply read the answer off the page
 
 import json
 import logging
+import os
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -202,6 +203,23 @@ def parse_advisory(html: str, url: str) -> Advisory:
     return Advisory(doc_id, title, url, published, sections, gold_techniques, gold_cves)
 
 
+def _merge_json(path: Path, new: dict[str, list[str]]) -> None:
+    """Merge ``new`` into the JSON object at ``path`` (entries for re-processed docs are
+    replaced, all others kept) and write atomically."""
+    merged: dict[str, list[str]] = {}
+    if path.exists():
+        try:
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                merged = loaded
+        except json.JSONDecodeError:
+            log.warning("%s unreadable; rewriting from scratch", path)
+    merged.update(new)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(merged, indent=2, sort_keys=True), encoding="utf-8")
+    os.replace(tmp, path)
+
+
 def save_gold(
     advisories: list[Advisory],
     settings: Settings,
@@ -246,8 +264,6 @@ def save_gold(
     out_dir = settings.data_dir / "processed"
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / "gold_techniques.json"
-    path.write_text(json.dumps(gold, indent=2, sort_keys=True), encoding="utf-8")
-    (out_dir / "gold_text_ids.json").write_text(
-        json.dumps(in_text, indent=2, sort_keys=True), encoding="utf-8"
-    )
+    _merge_json(path, gold)
+    _merge_json(out_dir / "gold_text_ids.json", in_text)
     return path

@@ -29,7 +29,7 @@ from src.graphmodel import SECTORS, GraphBatch, NodeRow
 from src.ingest.aliases import misp_enrichment, parse_misp_actors
 from src.ingest.attack import parse_attack, revoked_map, save_revoked_map
 from src.ingest.ctid import parse_ctid_kev
-from src.ingest.cve import parse_cve_record
+from src.ingest.cve import parse_cve_records
 from src.ingest.cwe_capec import parse_capec, parse_cwe, unmapped_ids
 from src.ingest.download import (
     SOURCES,
@@ -187,12 +187,15 @@ def run_ingest(
 
     # 5. CVE records for KEV CVEs, then KEV product resolution
     kev_ids = sorted({n.uid for n in kev.nodes if n.label == "Vulnerability"})
-    cve = GraphBatch()
     paths = _cve_paths(kev_ids, settings, offline)
-    for cid in kev_ids:
-        if cid in paths:
-            cve.extend(parse_cve_record(paths[cid]))
-    log.info("cve records: %d of %d KEV CVEs; %s", len(paths), len(kev_ids), cve.counts())
+    cve, cve_failed = parse_cve_records({cid: paths[cid] for cid in kev_ids if cid in paths})
+    log.info(
+        "cve records: %d of %d KEV CVEs (%d unparseable); %s",
+        len(paths),
+        len(kev_ids),
+        cve_failed,
+        cve.counts(),
+    )
     stages.append(cve)
     stages.append(resolve_kev_products(kev, cve))
 

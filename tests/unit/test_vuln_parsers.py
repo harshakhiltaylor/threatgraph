@@ -150,3 +150,18 @@ def test_epss():
     assert isinstance(n.props["epss"], float) and isinstance(n.props["epss_percentile"], float)
     assert n.props["epss_percentile"] == 0.99997 and n.props["epss_date"] == "2026-12-03"
     assert b.edges == []
+
+
+def test_parse_cve_records_isolates_bad_record(tmp_path, caplog):
+    import logging
+
+    from src.ingest.cve import parse_cve_records
+
+    bad = tmp_path / "CVE-2000-0001.json"
+    bad.write_text("<html>not json</html>")
+    paths = {"CVE-2000-0001": bad, "CVE-2024-3400": FIX / "cve_CVE-2024-3400.json"}
+    with caplog.at_level(logging.WARNING):
+        batch, failed = parse_cve_records(paths)
+    assert failed == 1
+    assert "CVE-2000-0001" in caplog.text
+    assert any(n.uid == "CVE-2024-3400" for n in batch.nodes)

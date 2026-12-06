@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
+from collections.abc import Mapping
 from pathlib import Path
 
 from src.graphmodel import EdgeRow, GraphBatch, NodeRow
 from src.ingest.kev import real_cwe
+
+log = logging.getLogger(__name__)
 
 SOURCE = "cvelist"
 
@@ -57,6 +61,20 @@ def parse_cpe(cpe: object) -> tuple[str, str, str] | None:
     if vendor in ("*", "-", "") or product in ("*", "-", ""):
         return None
     return vendor, product, version
+
+
+def parse_cve_records(paths: Mapping[str, Path]) -> tuple[GraphBatch, int]:
+    """Parse each CVE record in isolation: a malformed one is logged (with its CVE id),
+    counted and skipped. Returns ``(merged batch, number of records that failed)``."""
+    batch = GraphBatch()
+    failed = 0
+    for cid, path in paths.items():
+        try:
+            batch.extend(parse_cve_record(path))
+        except Exception as e:  # noqa: BLE001  any parse error must not abort the ingest
+            failed += 1
+            log.warning("cve %s: unparseable record skipped (%s: %s)", cid, type(e).__name__, e)
+    return batch, failed
 
 
 def parse_cve_record(path: Path) -> GraphBatch:

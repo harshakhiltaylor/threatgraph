@@ -283,9 +283,14 @@ class FakeLLM:
         self.workers = 1
         self._lock = threading.Lock()
 
-    def _respond(self, system: str, user: str, schema: type | None, role: str) -> Any:
+    def _respond(
+        self, system: str, user: str, schema: type | None, role: str, max_tokens: int | None = None
+    ) -> Any:
         with self._lock:
-            self.calls.append({"system": system, "user": user, "schema": schema, "role": role})
+            call = {"system": system, "user": user, "schema": schema, "role": role}
+            if max_tokens is not None:
+                call["max_tokens"] = max_tokens
+            self.calls.append(call)
             self.tracker.add(role, 0, 0, 0.0)
         if callable(self.responses):
             value = self.responses(system, user, schema)
@@ -307,7 +312,7 @@ class FakeLLM:
         return self._respond(system, user, schema, role)
 
     def text(self, *, system: str, user: str, role: Role, max_tokens: int = 4096) -> str:
-        return self._respond(system, user, None, role)
+        return self._respond(system, user, None, role, max_tokens)
 
     def map_structured(
         self, items: list[LLMItem], *, schema: type[T], role: Role, max_tokens: int = 4096

@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, Field
 
-from src.graph.reports import est_tokens
+from src.graph.reports import _data, est_tokens
 from src.llm import LLM, LLMItem
 
 if TYPE_CHECKING:
@@ -91,7 +91,7 @@ def _render(r: dict) -> _Report:
         f"{r['uid']} | {r.get('title') or ''} | {r.get('rating') or 0} | "
         f"{r.get('summary') or ''} | {' ; '.join(parts)}"
     )
-    return _Report(r["uid"], line.replace("\n", " "), frozenset(ids))
+    return _Report(r["uid"], _data(line), frozenset(ids))
 
 
 def _pick(rows: list[dict], level: int | None, years: list[int] | None) -> list[dict]:
