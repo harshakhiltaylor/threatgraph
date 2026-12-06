@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import re
 from pathlib import Path
 from typing import Any
 
@@ -51,12 +52,35 @@ def _color(labels: list[str] | None) -> str:
     return DEFAULT_COLOR
 
 
+def read(db: Any, query: str, **params: Any) -> list[dict]:
+    """Run a read query: ``run_read`` when the db has it, else ``run``."""
+    fn = getattr(db, "run_read", None) or db.run
+    return fn(query, **params)
+
+
+_ANGLES = str.maketrans({"<": "\uff1c", ">": "\uff1e"})
+_MD_SPECIAL = re.compile(r"([\\`*_{}\[\]<>()#+\-.!|~$&])")
+
+
+def _plain_label(text: Any) -> str:
+    """vis.js renders ``label`` as plain text, so no HTML escaping (``AT&T`` stays). pyvis
+    embeds labels in a ``<script>`` JSON blob, so ``<`` and ``>`` become fullwidth lookalikes."""
+    return str(text).translate(_ANGLES)
+
+
+def md_escape(text: Any) -> str:
+    """Backslash-escape markdown specials in untrusted text interpolated into st.markdown."""
+    return _MD_SPECIAL.sub(r"\\\1", str(text))
+
+
 def subgraph_html(db: Any, uids: set[str], max_nodes: int = 60) -> str:
     """pyvis HTML of the nodes in ``uids`` and the edges among them (at most
     ``max_nodes`` nodes). Nodes are coloured by label; edges not authoritative
     (LLM-reported) are dashed. All text is HTML-escaped."""
     rows = (
-        db.run(_SUBGRAPH_Q, uids=sorted(uids), max_nodes=int(max_nodes)) if uids else []
+        read(db, _SUBGRAPH_Q, uids=sorted(uids), max_nodes=int(max_nodes))
+        if uids
+        else []
     )
     net = Network(height="480px", width="100%", directed=True, cdn_resources="in_line")
     seen: set[str] = set()
@@ -66,8 +90,8 @@ def subgraph_html(db: Any, uids: set[str], max_nodes: int = 60) -> str:
             return True
         if len(seen) >= max_nodes:
             return False
-        label = html.escape(str(name or uid))
-        title = html.escape(f"{uid} ({', '.join(labels or [])})")
+        label = _plain_label(name or uid)
+        title = html.escape(f"{name or uid} - {uid} ({', '.join(labels or [])})")
         net.add_node(html.escape(uid), label=label, title=title, color=_color(labels))
         seen.add(uid)
         return True
@@ -110,14 +134,16 @@ def list_eval_runs(results_dir: Path) -> list[Path]:
 
 def actor_options(db: Any) -> dict[str, str]:
     """ThreatActor ``name -> uid`` for the dossier select box."""
-    rows = db.run(
-        "MATCH (a:ThreatActor) RETURN a.uid AS uid, a.name AS name ORDER BY name"
+    rows = read(
+        db, "MATCH (a:ThreatActor) RETURN a.uid AS uid, a.name AS name ORDER BY name"
     )
     return {f"{r['name']}": r["uid"] for r in rows if r.get("name")}
 
 
 def sector_options(db: Any) -> dict[str, str]:
-    rows = db.run("MATCH (s:Sector) RETURN s.uid AS uid, s.name AS name ORDER BY name")
+    rows = read(
+        db, "MATCH (s:Sector) RETURN s.uid AS uid, s.name AS name ORDER BY name"
+    )
     return {str(r["name"] or r["uid"]): r["uid"] for r in rows}
 
 

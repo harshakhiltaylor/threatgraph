@@ -1,6 +1,12 @@
 import pytest
 
-from app.components import DEFAULT_COLOR, NODE_COLORS, exposure_df, subgraph_html
+from app.components import (
+    DEFAULT_COLOR,
+    NODE_COLORS,
+    exposure_df,
+    md_escape,
+    subgraph_html,
+)
 
 COLS = [
     "asset",
@@ -100,3 +106,29 @@ def test_exposure_df():
 def test_exposure_df_empty():
     df = exposure_df([])
     assert df.empty and list(df.columns) == COLS
+
+
+def test_label_plain_text_title_escaped():
+    html = subgraph_html(FakeDB([_row("A", "B", sn="AT&T", dn="x")]), {"A", "B"})
+    # pyvis JSON-encodes "&" as \\u0026; parsed by the browser it is a plain "AT&T"
+    assert '"label": "AT\\u0026T"' in html
+
+
+def test_prefers_run_read():
+    class RR(FakeDB):
+        def run_read(self, query, **params):
+            self.calls.append(("read", params))
+            return []
+
+    db = RR([])
+    subgraph_html(db, {"A"})
+    assert db.calls[0][0] == "read"
+
+
+def test_md_escape():
+    assert md_escape("a*b_[c](d)") == "a\\*b\\_\\[c\\]\\(d\\)"
+
+
+def test_title_has_name_escaped():
+    html = subgraph_html(FakeDB([_row("A", "B", sn="AT&T", dn="x")]), {"A", "B"})
+    assert "AT\\u0026amp;T - A" in html

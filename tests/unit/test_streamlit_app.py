@@ -14,7 +14,11 @@ APP = Path(__file__).resolve().parents[2] / "app" / "streamlit_app.py"
 
 
 class FakeDB:
+    def __init__(self):
+        self.queries = []
+
     def run(self, query, **params):
+        self.queries.append(query)
         return []
 
     run_read = run
@@ -54,6 +58,7 @@ class FakeService:
 def app(monkeypatch):
     def make(fail=False):
         st.cache_resource.clear()
+        st.cache_data.clear()
         monkeypatch.setenv("TG_UI_FAKE", "1")
         monkeypatch.setattr(components, "build_service", lambda: FakeService(fail))
         monkeypatch.setattr(
@@ -76,6 +81,21 @@ def test_app_runs_with_four_tabs(app):
     assert any("No evaluation runs" in i.value for i in at.info)
 
 
+def test_db_reads_cached_across_reruns(monkeypatch):
+    st.cache_resource.clear()
+    st.cache_data.clear()
+    svc = FakeService()
+    monkeypatch.setattr(components, "build_service", lambda: svc)
+    monkeypatch.setattr(components, "EVAL_DIR", components.EVAL_DIR / "none")
+    at = AppTest.from_file(str(APP), default_timeout=30).run()
+    at.run()
+    assert not at.exception
+    actor_q = [q for q in svc.db.queries if q.startswith("MATCH (a:ThreatActor)")]
+    assert len(actor_q) == 1
+    expo_q = [q for q in svc.db.queries if "RUNS" in q]
+    assert len(expo_q) == 1
+
+
 def test_ask_renders_answer_and_download(app):
     at = app()
     at.text_input(key="ask_q").set_value("who uses T1190?").run()
@@ -90,4 +110,4 @@ def test_ask_failure_shows_error_not_traceback(app):
     at.text_input(key="ask_q").set_value("q").run()
     at.button[0].click().run()
     assert not at.exception
-    assert any("ollama down" in e.value for e in at.error)
+    assert any("RuntimeError" in e.value for e in at.error)
