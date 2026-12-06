@@ -83,6 +83,9 @@ def _doc_id(url: str) -> str:
     return m.group(1).upper()
 
 
+doc_id = _doc_id
+
+
 def _sort_key(doc_id: str) -> tuple[int, int, str]:
     m = re.match(r"AA(\d{2})-(\d{3})([A-Z])$", doc_id)
     return int(m.group(1)), int(m.group(2)), m.group(3)

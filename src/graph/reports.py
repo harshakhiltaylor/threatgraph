@@ -536,6 +536,9 @@ def _embed_reported_communities(db: GraphDB, embedder: Embedder) -> int:
         after = rows[-1]["uid"]
 
 
+MIN_SIZE = _MIN_SIZE
+embed_reported_communities = _embed_reported_communities
+
 _ENRICH_EMBED_LABELS = ("ThreatActor", "Software")
 
 

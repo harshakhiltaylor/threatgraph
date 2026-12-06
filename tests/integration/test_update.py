@@ -87,7 +87,7 @@ def test_update_only_touches_new(db, update_env):
     st = run_update(s, db, llm, HashEmbedder(32), offline_paths=paths)
     assert isinstance(st, UpdateStats)
     assert st.new_kev == 1 and st.new_docs == 0
-    assert st.stale_communities >= 1
+    assert st.stale_communities == 2  # c:0:1 and its parent c:1:1
     assert st.reports_regenerated == st.stale_communities
     again = run_update(s, db, llm, HashEmbedder(32), offline_paths=paths)
     assert (again.new_kev, again.new_docs, again.stale_communities) == (0, 0, 0)
@@ -187,3 +187,95 @@ def test_cli_update_fake(db, update_env, monkeypatch):
     assert res.exit_code == 0, res.output
     assert "new_kev" in res.output
     assert db.run("MATCH (v:Vulnerability {uid:$u}) RETURN count(v) AS n", u=NEW_CVE)[0]["n"] == 1
+
+
+def test_failed_run_edges_flagged_and_regenerated_next_run(db, update_env, monkeypatch):
+    from src import update
+
+    s, paths, tmp = update_env
+    adv = tmp / "advisories"
+    adv.mkdir()
+    shutil.copy(FIXTURES / "cisa_aa_sample.html", adv / "aa25-001a.html")
+    p = {**paths, "advisories": adv}
+    real = update.run_extraction
+
+    def boom(*a, **k):
+        raise RuntimeError("extraction crashed")
+
+    monkeypatch.setattr(update, "run_extraction", boom)
+    with pytest.raises(RuntimeError):
+        run_update(s, db, fake_update_llm(), HashEmbedder(32), offline_paths=p)
+    # flags persisted although the run died; no watermark stored
+    assert _titles(db)["c:0:1"][1] is True and _titles(db)["c:1:1"][1] is True
+    assert db.run("MATCH (u:UpdateState) RETURN count(u) AS n")[0]["n"] == 0
+    monkeypatch.setattr(update, "run_extraction", real)
+    st = run_update(s, db, fake_update_llm(), HashEmbedder(32), offline_paths=p)
+    t = _titles(db)
+    assert t["c:0:1"][1] is False and t["c:1:1"] == ("Fake community report", False)
+    assert st.reports_regenerated == st.stale_communities >= 2
+    assert st.new_kev == 0  # the crashed run had already loaded it
+    assert db.run("MATCH (u:UpdateState) RETURN u.last_completed_start AS t")[0]["t"] is not None
+    third = run_update(s, db, fake_update_llm(), HashEmbedder(32), offline_paths=p)
+    assert (third.new_kev, third.new_docs, third.stale_communities) == (0, 0, 0)
+
+
+def test_unextracted_existing_doc_is_retried(db, update_env, monkeypatch):
+    from src import update
+
+    s, paths, _ = update_env
+    db.run("MATCH (d:Document) SET d.extracted_at = null")
+    seen = []
+    real = update.run_extraction
+
+    def spy(settings, db_, llm, emb, **k):
+        seen.append(k["doc_uids"])
+        return real(settings, db_, llm, emb, **k)
+
+    monkeypatch.setattr(update, "run_extraction", spy)
+    st = run_update(s, db, fake_update_llm(), HashEmbedder(32), offline_paths=paths)
+    assert seen == [["doc:AA24-193A"]]
+    assert (st.new_docs, st.retried_docs) == (0, 1)
+    again = run_update(s, db, fake_update_llm(), HashEmbedder(32), offline_paths=paths)
+    assert again.retried_docs == 0 and len(seen) == 1
+    # mark_done=False (--fake): nothing is retried
+    db.run("MATCH (d:Document) SET d.extracted_at = null")
+    fake = run_update(s, db, fake_update_llm(), HashEmbedder(32), offline_paths=paths, mark_done=False)
+    assert fake.retried_docs == 0 and len(seen) == 1
+
+
+def test_online_discovery_uses_created_documents(db, update_env, monkeypatch):
+    from src import update
+    from src.corpus import cisa
+
+    s, paths, _tmp = update_env
+    good, bad = f"{cisa.BASE}/aa25-002a", f"{cisa.BASE}/aa25-003a"
+    monkeypatch.setattr(cisa, "discover_advisories", lambda *a, **k: [good, bad, f"{cisa.BASE}/aa24-193a"])
+
+    def fetch(url, settings):
+        if url == bad:
+            raise OSError("download failed")
+        return FIXTURES / "cisa_aa_sample.html"
+
+    monkeypatch.setattr(cisa, "fetch_advisory", fetch)
+    monkeypatch.setattr(update, "download_source", lambda *a, **k: paths["kev"])
+    monkeypatch.setattr(update, "fetch_epss", lambda *a, **k: paths["epss"])
+    monkeypatch.setattr(update, "cve_paths", lambda *a, **k: {})
+    seen = []
+    real = update.run_extraction
+
+    def spy(settings, db_, llm, emb, **k):
+        seen.append(k["doc_uids"])
+        return real(settings, db_, llm, emb, **k)
+
+    monkeypatch.setattr(update, "run_extraction", spy)
+    st = run_update(s, db, fake_update_llm(), HashEmbedder(32))
+    # aa24-193a exists; aa25-003a failed to download and is not passed on
+    assert st.new_docs == 1
+    assert "doc:AA25-002A" in seen[0] and "doc:AA25-003A" not in seen[0]
+
+
+def test_cli_fake_requires_offline_dir():
+    from src import cli
+
+    res = CliRunner().invoke(cli.app, ["update", "--fake"])
+    assert res.exit_code == 1 and "--offline-dir" in res.output

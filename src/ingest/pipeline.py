@@ -128,6 +128,9 @@ def _cve_paths(ids: list[str], settings: Settings, offline: dict[str, Path] | No
     return out
 
 
+cve_paths = _cve_paths
+
+
 def _tally(
     counts: dict[str, int], nodes: dict[str, set[str]], batch: GraphBatch, loaded: dict[str, int]
 ) -> None:

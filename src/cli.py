@@ -267,6 +267,9 @@ def update(
     ] = None,
 ) -> None:
     """Incremental update: new KEV/CVE/EPSS, new advisories, stale community reports (no Leiden)."""
+    if fake and offline_dir is None:
+        console.print("[red]--fake never touches the network: pass --offline-dir[/red]")
+        raise typer.Exit(1)
     s = get_settings()
     db = GraphDB.from_settings(s)
     t0 = time.perf_counter()
