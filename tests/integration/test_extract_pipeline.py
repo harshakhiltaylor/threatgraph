@@ -445,3 +445,26 @@ def test_eval_with_no_documents_has_no_averages(db, tmp_settings, seeded_corpus)
     run(tmp_settings, db, make_llm(), doc_uids=[DOC_B])
     ev = json.loads((tmp_settings.data_dir / "processed" / "extraction_eval.json").read_text())
     assert ev["docs_evaluated"] == 0 and ev["micro"] is None and ev["macro"] is None
+
+
+# --- PPR projection lifecycle ---
+
+
+def _ppr_exists(db) -> bool:
+    return bool(db.run("CALL gds.graph.exists('tg_ppr') YIELD exists RETURN exists")[0]["exists"])
+
+
+def test_real_run_drops_ppr_projection(db, tmp_settings, seeded_corpus):
+    db.run("CALL gds.graph.project('tg_ppr', 'Document', '*') YIELD graphName RETURN graphName")
+    assert _ppr_exists(db)
+    run(tmp_settings, db, make_llm({A1: RICH}))
+    assert not _ppr_exists(db)
+
+
+def test_fake_run_keeps_ppr_projection(db, tmp_settings, seeded_corpus):
+    db.run("CALL gds.graph.project('tg_ppr', 'Document', '*') YIELD graphName RETURN graphName")
+    try:
+        run(tmp_settings, db, make_llm(), mark_done=False)
+        assert _ppr_exists(db)
+    finally:
+        db.run("CALL gds.graph.drop('tg_ppr', false) YIELD graphName RETURN graphName")

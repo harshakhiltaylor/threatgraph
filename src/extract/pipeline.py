@@ -23,6 +23,7 @@ from src.extract.resolver import INDEXED_LABELS, AliasIndex, EntityResolver, Res
 from src.extract.technique_linker import LinkedBehavior, TechniqueLinker
 from src.extract.writer import extraction_batch
 from src.graph.embeddings import embed_nodes
+from src.graph.projections import drop_projection
 from src.graphmodel import EdgeRow, GraphBatch
 from src.ingest.aliases import normalize_name
 from src.ingest.loader import load_batch
@@ -538,6 +539,8 @@ def run_extraction(
         st.docs += 1
 
     embed_nodes(db, embedder, NEW_NODE_EMBED_LABELS, only_missing=True)
+    if mark_done:  # real writes invalidate the PPR snapshot; a smoke run wrote nothing real
+        drop_projection(db)
     st.seconds = time.perf_counter() - t_start
     log.info("extraction done: %s", st.summary())
     log.info("resolver: %s", dict(resolver.stats))
