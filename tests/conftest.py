@@ -172,3 +172,14 @@ def make_fake_llm():
         return FakeLLM(respond)
 
     return build
+
+
+@pytest.fixture
+def small_graph_service(small_graph, db_settings):
+    """``ThreatGraphService(fake=True)`` over the small graph in the test container
+    (FakeLLM, HashEmbedder(32), OverlapReranker). Shared with Task 27 (``run_eval``)."""
+    from src.service import ThreatGraphService
+
+    svc = ThreatGraphService(db_settings, fake=True)
+    yield svc
+    svc.close()

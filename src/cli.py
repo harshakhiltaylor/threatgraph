@@ -185,6 +185,66 @@ def enrich(
 
 
 @app.command()
+def ask(
+    question: Annotated[str, typer.Argument(help="Question to ask the knowledge graph.")],
+    as_json: Annotated[bool, typer.Option("--json", help="Print the full result as JSON.")] = False,
+    show_context: Annotated[
+        bool, typer.Option("--show-context", help="Print the rendered retrieval context.")
+    ] = False,
+    fake: Annotated[
+        bool, typer.Option("--fake", help="Offline smoke test: FakeLLM, hash embedder, overlap reranker.")
+    ] = False,
+) -> None:
+    """Answer a question with citations from the graph."""
+    import json as _json
+
+    from src.retrieve.context import render
+    from src.service import ThreatGraphService, write_navigator
+
+    s = get_settings()
+    with ThreatGraphService(s, fake=fake) as svc:
+        res = svc.ask(question)
+    a, r = res.answer, res.retrieval
+    nav_path = write_navigator(res.navigator, s) if res.navigator else None
+    if as_json:
+        out = {
+            "question": res.question,
+            "text": a.text,
+            "citations": a.citations,
+            "abstained": a.abstained,
+            "invalid_citations": a.invalid_citations,
+            "model": a.model,
+            "route": r.route,
+            "trace": r.trace,
+            "subgraph_uids": sorted(r.subgraph_uids),
+            "technique_uids": sorted(r.technique_uids),
+            "navigator": res.navigator,
+            "navigator_path": str(nav_path) if nav_path else None,
+            "llm_seconds": round(res.llm_seconds, 3),
+            "retrieval_ms": r.elapsed_ms,
+            "elapsed_ms": res.elapsed_ms,
+        }
+        typer.echo(_json.dumps(out, indent=2))
+        return
+    if show_context:
+        console.print(render(r.context), markup=False)
+        console.print()
+    console.print(a.text, markup=False)
+    console.print(f"citations: {', '.join(a.citations) or '-'}", markup=False)
+    if a.invalid_citations:
+        console.print(f"removed invalid citations: {', '.join(a.invalid_citations)}", markup=False)
+    console.print(f"route: {r.route}  model: {a.model}", markup=False)
+    for line in r.trace:
+        console.print(f"  trace: {line}", markup=False)
+    console.print(
+        f"retrieval {r.elapsed_ms} ms, llm {res.llm_seconds:.1f}s, total {res.elapsed_ms} ms",
+        markup=False,
+    )
+    if nav_path:
+        console.print(f"navigator layer: {nav_path}", markup=False)
+
+
+@app.command()
 def stats() -> None:
     """Node counts per label and relationship counts per type in the live graph."""
     s = get_settings()
