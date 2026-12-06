@@ -44,6 +44,7 @@ packages = ["src"]
 
 [tool.pytest.ini_options]
 addopts = "-m 'not live'"
+pythonpath = ["."]
 markers = [
     "integration: needs Docker (testcontainers Neo4j)",
     "live: needs internet or a running Ollama with the model pulled; never run by default",
