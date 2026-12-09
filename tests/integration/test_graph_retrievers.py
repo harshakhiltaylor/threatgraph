@@ -18,9 +18,9 @@ pytestmark = pytest.mark.integration
 
 
 def _exists(db) -> bool:
-    return db.run("CALL gds.graph.exists($g) YIELD exists RETURN exists", g=PROJECTION)[0][
-        "exists"
-    ]
+    return db.run("CALL gds.graph.exists($g) YIELD exists RETURN exists", g=PROJECTION)[
+        0
+    ]["exists"]
 
 
 # --- brief tests -------------------------------------------------------------------------
@@ -36,7 +36,9 @@ def test_exposure_actor_filter(db, small_graph):
 
 
 def test_coverage_gaps(db, small_graph):
-    assert {r["technique"] for r in coverage_gaps(db, ["G0001"], "Windows")} == {"T1059.001"}
+    assert {r["technique"] for r in coverage_gaps(db, ["G0001"], "Windows")} == {
+        "T1059.001"
+    }
 
 
 def test_mitigation_cover_greedy(db, small_graph):
@@ -105,7 +107,10 @@ def test_exposure_actor_and_sector_combine(db, small_graph):
 
 
 def test_exposure_min_epss_and_limit(db, small_graph):
-    assert {r["cve"] for r in exposure(db, min_epss=0.5)} == {"CVE-2024-3400", "CVE-2023-42793"}
+    assert {r["cve"] for r in exposure(db, min_epss=0.5)} == {
+        "CVE-2024-3400",
+        "CVE-2023-42793",
+    }
     assert exposure(db, min_epss=0.99) == []
     assert len(exposure(db, limit=2)) == 2
     assert exposure(db, limit=0) == []
@@ -171,7 +176,11 @@ def test_coverage_gaps_no_platform_and_multi_actor(db, small_graph):
     rows = coverage_gaps(db, ["G0001", "G0002"], "Windows")
     assert rows == [
         {"technique": "T1059.001", "name": "PowerShell", "actors": ["G0001", "G0002"]},
-        {"technique": "T1486", "name": "Data Encrypted for Impact", "actors": ["G0002"]},
+        {
+            "technique": "T1486",
+            "name": "Data Encrypted for Impact",
+            "actors": ["G0002"],
+        },
     ]
     assert coverage_gaps(db, ["G9999"], "Windows") == []
 
@@ -209,9 +218,9 @@ def test_mitigation_cover_tie_break_and_stop(db, small_graph):
 
 
 def test_mitigation_cover_top_n_and_unknown(db, small_graph):
-    assert [x["mitigation"] for x in mitigation_coverage(db, ["T1190", "T1133", "T1078"], 1)] == [
-        "M1030"
-    ]
+    assert [
+        x["mitigation"] for x in mitigation_coverage(db, ["T1190", "T1133", "T1078"], 1)
+    ] == ["M1030"]
     assert mitigation_coverage(db, ["T1486"]) == []  # no mitigation at all
     assert mitigation_coverage(db, []) == []
 
@@ -241,7 +250,10 @@ def test_local_context_fact_shape(db, small_graph):
     assert isinstance(ctx, GraphContext)
     by_key = {f.uids: f for f in ctx.facts}
     f = by_key[("G0001", "T1190")]
-    assert f.text == "APT29 (G0001) USES Exploit Public-Facing Application (T1190) [attack]"
+    assert (
+        f.text
+        == "APT29 (G0001) USES Exploit Public-Facing Application (T1190) [attack]"
+    )
     assert f.authoritative is True and f.source == "attack"
     llm = by_key[("G0001", "T1566.001")]
     assert llm.text.endswith("[attack,llm]") and llm.authoritative is True
@@ -313,7 +325,10 @@ def test_paths_facts_and_exclusions(db, small_graph):
     p = connection_paths(db, "G0001", "CWE-77")
     assert p
     path = p[0]
-    assert [f.uids for f in path] == [("G0001", "CVE-2024-3400"), ("CVE-2024-3400", "CWE-77")]
+    assert [f.uids for f in path] == [
+        ("G0001", "CVE-2024-3400"),
+        ("CVE-2024-3400", "CWE-77"),
+    ]
     assert path[0].text == (
         "APT29 (G0001) EXPLOITS PAN-OS GlobalProtect command injection (CVE-2024-3400) [org]"
     )
@@ -347,19 +362,25 @@ def test_paths_max_hops_clamp(db, small_graph):
 
 
 def test_ppr_seed_exclusion_and_targets(db, small_graph):
-    r = personalized_pagerank(db, ["G0001"], target_labels=["ThreatActor", "Technique"], k=50)
+    r = personalized_pagerank(
+        db, ["G0001"], target_labels=["ThreatActor", "Technique"], k=50
+    )
     uids = [u for u, _ in r]
     assert "G0001" not in uids
     assert "G0002" in uids and "T1190" in uids
     assert all(u == "G0002" or u.startswith("T") for u in uids)
     scores = [s for _, s in r]
     assert scores == sorted(scores, reverse=True) and all(s > 0 for s in scores)
-    assert len(personalized_pagerank(db, ["G0001"], target_labels=["Technique"], k=2)) == 2
+    assert (
+        len(personalized_pagerank(db, ["G0001"], target_labels=["Technique"], k=2)) == 2
+    )
 
 
 def test_ppr_validation_and_unknown(db, small_graph):
     with pytest.raises(ValueError):
-        personalized_pagerank(db, ["G0001"], target_labels=["Mitigation`) DETACH DELETE n //"])
+        personalized_pagerank(
+            db, ["G0001"], target_labels=["Mitigation`) DETACH DELETE n //"]
+        )
     with pytest.raises(ValueError):
         personalized_pagerank(db, ["G0001"], target_labels=[])
     assert personalized_pagerank(db, ["G9999"], target_labels=["Mitigation"]) == []
@@ -407,8 +428,20 @@ def test_lookups_use_uid_seeks_not_scans(db, small_graph):
 
     for q, params in [
         (local._SEEDS_Q, {"seeds": ["G0001"]}),
-        (paths._PATHS_Q.replace("__HOPS__", "5"), {"a": "G0001", "b": "CWE-77", "limit": 3, "cap": 30}),
-        (ppr._PPR_Q, {"g": "tg_ppr", "seeds": ["G0001"], "targets": ["Mitigation"], "damping": 0.85, "k": 3}),
+        (
+            paths._PATHS_Q.replace("__HOPS__", "5"),
+            {"a": "G0001", "b": "CWE-77", "limit": 3, "cap": 30},
+        ),
+        (
+            ppr._PPR_Q,
+            {
+                "g": "tg_ppr",
+                "seeds": ["G0001"],
+                "targets": ["Mitigation"],
+                "damping": 0.85,
+                "k": 3,
+            },
+        ),
     ]:
         ops = _plan_ops(db, q, **params)
         assert "AllNodesScan" not in ops, ops
@@ -438,7 +471,9 @@ def test_local_context_hops_clamp(db, small_graph):
 
 # --- fix round 1: path search excludes lexical/community nodes inside the search ------------
 
-_PROPS = "{sources: ['derived'], authoritative: true, confidence: 1.0, support_count: 1}"
+_PROPS = (
+    "{sources: ['derived'], authoritative: true, confidence: 1.0, support_count: 1}"
+)
 
 
 def test_paths_only_via_chunk_or_community_is_empty(db, small_graph):
@@ -470,9 +505,15 @@ def test_paths_take_longer_entity_route_over_short_chunk_route(db, small_graph):
 
 
 def test_ppr_out_of_scope_seed_is_ignored(db, small_graph):
-    assert personalized_pagerank(db, ["asset:fw-01"], target_labels=["Mitigation"]) == []
-    with_asset = personalized_pagerank(db, ["asset:fw-01", "G0001"], target_labels=["Mitigation"])
-    assert with_asset == personalized_pagerank(db, ["G0001"], target_labels=["Mitigation"])
+    assert (
+        personalized_pagerank(db, ["asset:fw-01"], target_labels=["Mitigation"]) == []
+    )
+    with_asset = personalized_pagerank(
+        db, ["asset:fw-01", "G0001"], target_labels=["Mitigation"]
+    )
+    assert with_asset == personalized_pagerank(
+        db, ["G0001"], target_labels=["Mitigation"]
+    )
 
 
 def test_ppr_rebuilds_stale_projection(db, small_graph):

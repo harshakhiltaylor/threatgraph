@@ -117,7 +117,7 @@ def normalize_id_names(text: str, names: NameMap) -> tuple[str, list[str]]:
         fixes.append(f"{uid}: {' '.join(cw)!r} -> {canon!r}")
         name_text = m.group("name")
         start = name_text.rfind(" ".join(cw))
-        return f"{name_text[:start]}{canon}{m.group(0)[len(name_text):]}"
+        return f"{name_text[:start]}{canon}{m.group(0)[len(name_text) :]}"
 
     text = _ID_NAME_RE.sub(id_name, text)
     text = _NAME_ID_RE.sub(name_id, text)

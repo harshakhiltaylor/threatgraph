@@ -64,7 +64,9 @@ GOOD = ChunkExtraction(
     behaviors=[
         ENCRYPT,
         ExtractedBehavior(
-            actor_or_software="the CISA red team", behavior="Observed it", evidence="observed it"
+            actor_or_software="the CISA red team",
+            behavior="Observed it",
+            evidence="observed it",
         ),
     ],
 )
@@ -103,7 +105,9 @@ def make_llm(by_chunk: dict | None = None) -> FakeLLM:
                     return value
             return EMPTY
         if schema is LinkDecision:
-            return LinkDecision(items=[LinkItem(index=0, technique_ids=["T1486"], rationale="x")])
+            return LinkDecision(
+                items=[LinkItem(index=0, technique_ids=["T1486"], rationale="x")]
+            )
         return LLMFailure("http_error", f"unexpected schema {schema}")
 
     return FakeLLM(respond)
@@ -120,19 +124,35 @@ def seeded_corpus(db, tmp_settings):
     b = GraphBatch()
     for uid, name in TECHS.items():
         b.nodes.append(NodeRow("Technique", uid, {"name": name, "description": name}))
-    b.nodes.append(NodeRow("ThreatActor", "G0016", {"name": "APT29", "aliases": ["Cozy Bear"]}))
-    b.nodes.append(NodeRow("Software", "S0001", {"name": "Collide Tool", "kind": "tool"}))
-    b.nodes.append(NodeRow("Document", DOC_A, {"title": "APT29 advisory", "published": "2024-05-01"}))
-    b.nodes.append(NodeRow("Document", DOC_B, {"title": "Other", "published": "2024-06-01"}))
-    b.nodes.append(NodeRow("Document", DOC_C, {"title": "Old", "published": "2023-01-01"}))
+    b.nodes.append(
+        NodeRow("ThreatActor", "G0016", {"name": "APT29", "aliases": ["Cozy Bear"]})
+    )
+    b.nodes.append(
+        NodeRow("Software", "S0001", {"name": "Collide Tool", "kind": "tool"})
+    )
+    b.nodes.append(
+        NodeRow(
+            "Document", DOC_A, {"title": "APT29 advisory", "published": "2024-05-01"}
+        )
+    )
+    b.nodes.append(
+        NodeRow("Document", DOC_B, {"title": "Other", "published": "2024-06-01"})
+    )
+    b.nodes.append(
+        NodeRow("Document", DOC_C, {"title": "Old", "published": "2023-01-01"})
+    )
     for doc, pos, heading, text in CHUNKS:
         uid = f"{doc}#{pos}"
         props = {"doc_uid": doc, "position": pos, "heading": heading, "text": text,
                  "token_count": len(text) // 4}  # fmt: skip
         b.nodes.append(NodeRow("Chunk", uid, props))
-        b.edges.append(EdgeRow("HAS_CHUNK", ("Document", doc), ("Chunk", uid), "derived"))
+        b.edges.append(
+            EdgeRow("HAS_CHUNK", ("Document", doc), ("Chunk", uid), "derived")
+        )
     b.edges.append(EdgeRow("MENTIONS", ("Chunk", A0), ("Technique", "T1059"), "regex"))
-    b.edges.append(EdgeRow("USES", ("ThreatActor", "G0016"), ("Technique", "T1486"), "attack"))
+    b.edges.append(
+        EdgeRow("USES", ("ThreatActor", "G0016"), ("Technique", "T1486"), "attack")
+    )
     load_batch(db, b)
     embed_nodes(db, HashEmbedder(32), ["Technique", "ThreatActor"])
     out = tmp_settings.data_dir / "processed"
@@ -153,7 +173,9 @@ def _user_prompts(llm: FakeLLM) -> list[str]:
 
 
 def _stamped(db) -> list[str]:
-    rows = db.run("MATCH (d:Document) WHERE d.extracted_at IS NOT NULL RETURN d.uid AS u ORDER BY u")
+    rows = db.run(
+        "MATCH (d:Document) WHERE d.extracted_at IS NOT NULL RETURN d.uid AS u ORDER BY u"
+    )
     return [r["u"] for r in rows]
 
 
@@ -185,7 +207,8 @@ def snapshot(db) -> dict:
             for r in edges
         ),
         "nodes": sorted(
-            (r["uid"], r["name"], r["kind"], r["x"], tuple(sorted(r["d"] or []))) for r in nodes
+            (r["uid"], r["name"], r["kind"], r["x"], tuple(sorted(r["d"] or [])))
+            for r in nodes
         ),
     }
 
@@ -197,7 +220,10 @@ def test_pipeline_continues_after_failure(db, tmp_settings, seeded_corpus):
     stats = run_extraction(tmp_settings, db, fake_llm_fail_first, HashEmbedder(32))
     assert stats.failed == 1 and stats.chunks_ok >= 1
     assert stats.failed_reasons == {"invalid_json": 1}
-    assert db.run("MATCH ()-[r]->() WHERE 'llm' IN r.sources RETURN count(r) AS c")[0]["c"] > 0
+    assert (
+        db.run("MATCH ()-[r]->() WHERE 'llm' IN r.sources RETURN count(r) AS c")[0]["c"]
+        > 0
+    )
 
 
 # --- writing ---
@@ -213,7 +239,9 @@ def test_pipeline_writes_relations_and_techniques(db, tmp_settings, seeded_corpu
         ("TARGETS", "G0016", "sector:healthcare-public-health", ["llm"]),
         ("USES", "G0016", "T1486", ["attack", "llm"]),
     ]
-    actor = db.run("MATCH (n {uid: 'G0016'}) RETURN n.name AS n, n.reported_descriptions AS d")[0]
+    actor = db.run(
+        "MATCH (n {uid: 'G0016'}) RETURN n.name AS n, n.reported_descriptions AS d"
+    )[0]
     assert actor == {"n": "APT29", "d": ["Russian SVR actor"]}
     d = db.run(
         "MATCH (d:Document)-[r:DESCRIBES]->(n) "
@@ -222,7 +250,9 @@ def test_pipeline_writes_relations_and_techniques(db, tmp_settings, seeded_corpu
     assert d == [{"d": DOC_A, "n": "G0016", "s": ["derived"], "auth": False}]
     # defender/author organisations never become actors (entity + behaviour dropped)
     assert stats.dropped_defender == 2
-    assert db.run("MATCH (n:ThreatActor) WHERE n.extracted = true RETURN n.uid AS u") == []
+    assert (
+        db.run("MATCH (n:ThreatActor) WHERE n.extracted = true RETURN n.uid AS u") == []
+    )
 
 
 def test_node_created_in_doc1_reused_in_doc2(db, tmp_settings, seeded_corpus):
@@ -235,7 +265,13 @@ def test_node_created_in_doc1_reused_in_doc2(db, tmp_settings, seeded_corpus):
         "MATCH (n:Software) WHERE n.extracted = true "
         "RETURN n.uid AS u, n.name AS name, n.reported_descriptions AS d"
     )
-    assert sw == [{"u": "sw:raspberry-robin", "name": "Raspberry Robin", "d": ["USB worm", "spreads"]}]
+    assert sw == [
+        {
+            "u": "sw:raspberry-robin",
+            "name": "Raspberry Robin",
+            "d": ["USB worm", "spreads"],
+        }
+    ]
     m = db.run(f"MATCH (:Chunk {{uid: '{B0}'}})-[:MENTIONS]->(n) RETURN n.uid AS u")
     assert m == [{"u": "sw:raspberry-robin"}]  # resolved via the index.add path (fuzzy)
 
@@ -244,15 +280,26 @@ def test_new_uid_collision_keeps_existing_node(db, seeded_corpus, chunk_fixture)
     index = AliasIndex.from_db(db)
 
     def collide(name, type, description=""):
-        return Resolution("S0001", "Software", "new", 0.0)  # "new" uid that already exists
+        return Resolution(
+            "S0001", "Software", "new", 0.0
+        )  # "new" uid that already exists
 
-    e = ChunkExtraction(entities=[ent("Collide", "Malware", "seen in the wild")], relations=[], behaviors=[])
+    e = ChunkExtraction(
+        entities=[ent("Collide", "Malware", "seen in the wild")],
+        relations=[],
+        behaviors=[],
+    )
     load_batch(db, extraction_batch(chunk_fixture, e, collide, [], exists=index.has))
     n = db.run(
         "MATCH (n:Software {uid: 'S0001'}) "
         "RETURN n.name AS name, n.kind AS kind, n.extracted AS x, n.reported_descriptions AS d"
     )[0]
-    assert n == {"name": "Collide Tool", "kind": "tool", "x": None, "d": ["seen in the wild"]}
+    assert n == {
+        "name": "Collide Tool",
+        "kind": "tool",
+        "x": None,
+        "d": ["seen in the wild"],
+    }
 
 
 # --- failures ---
@@ -261,14 +308,20 @@ def test_new_uid_collision_keeps_existing_node(db, seeded_corpus, chunk_fixture)
 def test_failed_chunk_document_not_stamped_and_retried(db, tmp_settings, seeded_corpus):
     run(tmp_settings, db, fake_llm_fail_first)
     assert _stamped(db) == [DOC_B, DOC_C]
-    row = db.run(f"MATCH (d {{uid: '{DOC_A}'}}) RETURN d.extraction_failed_chunks AS f")[0]
+    row = db.run(
+        f"MATCH (d {{uid: '{DOC_A}'}}) RETURN d.extraction_failed_chunks AS f"
+    )[0]
     assert row["f"] == [A0]
     retry = make_llm()
     stats = run(tmp_settings, db, retry)  # plain resume
     assert stats.docs == 1 and stats.failed == 0
-    assert sorted(p.split("Passage ")[1].split(":\n")[0] for p in _user_prompts(retry)) == [A0, A1]
+    assert sorted(
+        p.split("Passage ")[1].split(":\n")[0] for p in _user_prompts(retry)
+    ) == [A0, A1]
     assert _stamped(db) == [DOC_A, DOC_B, DOC_C]
-    row = db.run(f"MATCH (d {{uid: '{DOC_A}'}}) RETURN d.extraction_failed_chunks AS f")[0]
+    row = db.run(
+        f"MATCH (d {{uid: '{DOC_A}'}}) RETURN d.extraction_failed_chunks AS f"
+    )[0]
     assert row["f"] is None
 
 
@@ -286,7 +339,9 @@ def test_consecutive_content_failures_do_not_abort(db, tmp_settings, seeded_corp
     assert _stamped(db) == [DOC_A, DOC_B]  # the bad document is left for a retry
 
 
-def test_crash_after_clear_leaves_document_unstamped(db, tmp_settings, seeded_corpus, monkeypatch):
+def test_crash_after_clear_leaves_document_unstamped(
+    db, tmp_settings, seeded_corpus, monkeypatch
+):
     from src.extract import pipeline
 
     run(tmp_settings, db, make_llm())
@@ -309,13 +364,20 @@ def test_crash_after_clear_leaves_document_unstamped(db, tmp_settings, seeded_co
 def test_fake_redo_never_clears_real_data(db, tmp_settings, seeded_corpus):
     run(tmp_settings, db, make_llm({A1: RICH}))
     before = snapshot(db)
-    descs = db.run(f"MATCH (d {{uid: '{DOC_A}'}}) RETURN d.llm_descriptions AS e, d.extracted_at AS t")
-    stats = run(tmp_settings, db, make_llm({}), redo=True, mark_done=False)  # extracts nothing
+    descs = db.run(
+        f"MATCH (d {{uid: '{DOC_A}'}}) RETURN d.llm_descriptions AS e, d.extracted_at AS t"
+    )
+    stats = run(
+        tmp_settings, db, make_llm({}), redo=True, mark_done=False
+    )  # extracts nothing
     assert stats.docs == 3
     assert snapshot(db) == before
-    assert db.run(
-        f"MATCH (d {{uid: '{DOC_A}'}}) RETURN d.llm_descriptions AS e, d.extracted_at AS t"
-    ) == descs
+    assert (
+        db.run(
+            f"MATCH (d {{uid: '{DOC_A}'}}) RETURN d.llm_descriptions AS e, d.extracted_at AS t"
+        )
+        == descs
+    )
 
 
 def test_fake_run_leaves_describes_untouched(db, tmp_settings, seeded_corpus):
@@ -334,12 +396,17 @@ def test_fake_run_leaves_describes_untouched(db, tmp_settings, seeded_corpus):
     stats = run(tmp_settings, db, make_llm({}), mark_done=False)
     assert stats.docs == 1
     assert db.run(q) == before  # same edge (elementId) and identical props
-    assert db.run(
-        "MATCH ()-[r]->() WHERE 'llm' IN r.sources RETURN elementId(r) AS id, r.support_count AS n"
-    ) == counts
+    assert (
+        db.run(
+            "MATCH ()-[r]->() WHERE 'llm' IN r.sources RETURN elementId(r) AS id, r.support_count AS n"
+        )
+        == counts
+    )
 
 
-def test_four_failures_with_success_between_do_not_abort(db, tmp_settings, seeded_corpus):
+def test_four_failures_with_success_between_do_not_abort(
+    db, tmp_settings, seeded_corpus
+):
     fails = {f"{DOC_C}#{i}": LLMFailure("timeout") for i in (0, 1, 3, 4)}
     stats = run(tmp_settings, db, make_llm({A1: GOOD, **fails}))
     assert stats.failed == 4 and DOC_C not in _stamped(db)
@@ -375,7 +442,9 @@ def test_resume_skips_extracted_docs(db, tmp_settings, seeded_corpus):
     assert stats.docs == 3
 
 
-def test_fake_mode_never_stamps_and_dim_mismatch_refused(db, tmp_settings, seeded_corpus):
+def test_fake_mode_never_stamps_and_dim_mismatch_refused(
+    db, tmp_settings, seeded_corpus
+):
     stats = run(tmp_settings, db, make_llm(), mark_done=False)
     assert stats.docs == 3 and _stamped(db) == []
     with pytest.raises(ValueError, match="dimension 16"):
@@ -388,18 +457,35 @@ def test_fake_mode_never_stamps_and_dim_mismatch_refused(db, tmp_settings, seede
 def test_redo_replaces_previous_contribution(db, tmp_settings, seeded_corpus):
     run(tmp_settings, db, make_llm({A1: RICH}))
     first = snapshot(db)
-    assert ("sw:raspberry-robin", "Raspberry Robin", "malware", True, ("USB worm",)) in first["nodes"]
+    assert (
+        "sw:raspberry-robin",
+        "Raspberry Robin",
+        "malware",
+        True,
+        ("USB worm",),
+    ) in first["nodes"]
     stats = run(tmp_settings, db, make_llm({A1: LEAN}), redo=True)
     assert stats.docs == 3
     after = snapshot(db)
-    assert len(after["edges"]) < len(first["edges"]) and len(after["nodes"]) < len(first["nodes"])
+    assert len(after["edges"]) < len(first["edges"]) and len(after["nodes"]) < len(
+        first["nodes"]
+    )
     hp = "sector:healthcare-public-health"
     assert after["edges"] == sorted(
         [
             ("DESCRIBES", DOC_A, "G0016", ("derived",), (), 1, False, None),
             ("MENTIONS", A1, "G0016", ("llm",), (A1,), 1, False, None),
             ("MENTIONS", A1, hp, ("llm",), (A1,), 1, False, None),
-            ("TARGETS", "G0016", hp, ("llm",), (A1,), 1, False, "APT29 targets the healthcare sector"),
+            (
+                "TARGETS",
+                "G0016",
+                hp,
+                ("llm",),
+                (A1,),
+                1,
+                False,
+                "APT29 targets the healthcare sector",
+            ),
             # the authoritative edge loses only the llm contribution
             ("USES", "G0016", "T1486", ("attack",), (), 1, True, None),
         ]
@@ -423,11 +509,17 @@ def test_identical_rewrite_is_idempotent(db, tmp_settings, seeded_corpus):
 
 def test_eval_json_shape(db, tmp_settings, seeded_corpus):
     run(tmp_settings, db, make_llm())
-    ev = json.loads((tmp_settings.data_dir / "processed" / "extraction_eval.json").read_text())
+    ev = json.loads(
+        (tmp_settings.data_dir / "processed" / "extraction_eval.json").read_text()
+    )
     assert set(ev["per_doc"]) == {"AA00-000A"}  # empty-gold docs are not evaluated
     doc = ev["per_doc"]["AA00-000A"]
     # gold {T1059 (literal), T1190, T1486}; regex {T1059}; llm {T1486}
-    assert (doc["combined"]["tp"], doc["combined"]["fp"], doc["combined"]["fn"]) == (2, 0, 1)
+    assert (doc["combined"]["tp"], doc["combined"]["fp"], doc["combined"]["fn"]) == (
+        2,
+        0,
+        1,
+    )
     assert doc["combined"]["recall_nonliteral"] == pytest.approx(0.5)
     assert doc["regex_only"]["recall"] == pytest.approx(1 / 3)
     assert doc["regex_only"]["recall_nonliteral"] == 0.0
@@ -452,7 +544,9 @@ def test_fake_run_writes_separate_eval_file(db, tmp_settings, seeded_corpus):
 
 def test_eval_with_no_documents_has_no_averages(db, tmp_settings, seeded_corpus):
     run(tmp_settings, db, make_llm(), doc_uids=[DOC_B])
-    ev = json.loads((tmp_settings.data_dir / "processed" / "extraction_eval.json").read_text())
+    ev = json.loads(
+        (tmp_settings.data_dir / "processed" / "extraction_eval.json").read_text()
+    )
     assert ev["docs_evaluated"] == 0 and ev["micro"] is None and ev["macro"] is None
 
 
@@ -460,18 +554,26 @@ def test_eval_with_no_documents_has_no_averages(db, tmp_settings, seeded_corpus)
 
 
 def _ppr_exists(db) -> bool:
-    return bool(db.run("CALL gds.graph.exists('tg_ppr') YIELD exists RETURN exists")[0]["exists"])
+    return bool(
+        db.run("CALL gds.graph.exists('tg_ppr') YIELD exists RETURN exists")[0][
+            "exists"
+        ]
+    )
 
 
 def test_real_run_drops_ppr_projection(db, tmp_settings, seeded_corpus):
-    db.run("CALL gds.graph.project('tg_ppr', 'Document', '*') YIELD graphName RETURN graphName")
+    db.run(
+        "CALL gds.graph.project('tg_ppr', 'Document', '*') YIELD graphName RETURN graphName"
+    )
     assert _ppr_exists(db)
     run(tmp_settings, db, make_llm({A1: RICH}))
     assert not _ppr_exists(db)
 
 
 def test_fake_run_keeps_ppr_projection(db, tmp_settings, seeded_corpus):
-    db.run("CALL gds.graph.project('tg_ppr', 'Document', '*') YIELD graphName RETURN graphName")
+    db.run(
+        "CALL gds.graph.project('tg_ppr', 'Document', '*') YIELD graphName RETURN graphName"
+    )
     try:
         run(tmp_settings, db, make_llm(), mark_done=False)
         assert _ppr_exists(db)

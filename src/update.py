@@ -95,7 +95,9 @@ class UpdateStats:
 def fake_update_llm() -> FakeLLM:
     """Deterministic stand-in for ``tg update --fake``: extracts nothing, placeholder reports."""
     responses = dict(fake_enrich_llm().responses)
-    responses["ChunkExtraction"] = ChunkExtraction(entities=[], relations=[], behaviors=[])
+    responses["ChunkExtraction"] = ChunkExtraction(
+        entities=[], relations=[], behaviors=[]
+    )
     responses["LinkDecision"] = LinkDecision()
     return FakeLLM(responses)
 
@@ -115,12 +117,21 @@ def offline_update_paths(directory: Path) -> dict[str, Path]:
 
 
 def _kev_uids(db: GraphDB) -> set[str]:
-    return {r["uid"] for r in db.run("MATCH (v:Vulnerability {in_kev: true}) RETURN v.uid AS uid")}
+    return {
+        r["uid"]
+        for r in db.run("MATCH (v:Vulnerability {in_kev: true}) RETURN v.uid AS uid")
+    }
 
 
-def _reload_sources(settings: Settings, db: GraphDB, offline: dict[str, Path] | None) -> None:
+def _reload_sources(
+    settings: Settings, db: GraphDB, offline: dict[str, Path] | None
+) -> None:
     """Step 1: KEV, the CVE records of its CVEs, and EPSS (nodes first, then edges)."""
-    kev_path = offline.get("kev") if offline is not None else download_source("kev", settings, force=True)
+    kev_path = (
+        offline.get("kev")
+        if offline is not None
+        else download_source("kev", settings, force=True)
+    )
     if kev_path is None:
         log.warning("update: no KEV file; KEV stage skipped")
     else:
@@ -132,11 +143,16 @@ def _reload_sources(settings: Settings, db: GraphDB, offline: dict[str, Path] | 
         stages = [cve, resolve_kev_products(kev, cve)]
         load_batch(db, GraphBatch([n for b in stages for n in b.nodes], []))
         load_batch(db, GraphBatch([], [e for b in stages for e in b.edges]))
-    vulns = [r["uid"] for r in db.run("MATCH (v:Vulnerability) RETURN v.uid AS uid ORDER BY uid")]
+    vulns = [
+        r["uid"]
+        for r in db.run("MATCH (v:Vulnerability) RETURN v.uid AS uid ORDER BY uid")
+    ]
     if offline is not None:
         epss_path = offline.get("epss")
     else:
-        epss_path = fetch_epss(vulns, settings) if vulns else None  # same-day file is overwritten
+        epss_path = (
+            fetch_epss(vulns, settings) if vulns else None
+        )  # same-day file is overwritten
     if epss_path is not None:
         known = set(vulns)
         epss = parse_epss(epss_path)
@@ -144,7 +160,9 @@ def _reload_sources(settings: Settings, db: GraphDB, offline: dict[str, Path] | 
         load_batch(db, epss)
 
 
-def _new_advisory_urls(settings: Settings, db: GraphDB, offline: dict[str, Path] | None) -> list[str]:
+def _new_advisory_urls(
+    settings: Settings, db: GraphDB, offline: dict[str, Path] | None
+) -> list[str]:
     """Advisory URLs whose ``doc:<id>`` is not in the graph. Offline, only ``advisories`` files
     are considered (copied into the raw cache, so nothing is fetched)."""
     existing = {r["uid"] for r in db.run("MATCH (d:Document) RETURN d.uid AS uid")}
@@ -263,7 +281,12 @@ def run_update(
     st.retried_docs = len(retry)
     if created or retry:
         run_extraction(
-            settings, db, llm, embedder, doc_uids=[*created, *retry], mark_done=mark_done
+            settings,
+            db,
+            llm,
+            embedder,
+            doc_uids=[*created, *retry],
+            mark_done=mark_done,
         )
 
     done_at = db.run("RETURN toString(datetime()) AS t")[0]["t"]
@@ -273,11 +296,15 @@ def run_update(
         "RETURN count(c) AS n",
         min=MIN_SIZE,
     )[0]["n"]
-    log.info("update: %d communities flagged, %d due a report", flagged, st.stale_communities)
+    log.info(
+        "update: %d communities flagged, %d due a report", flagged, st.stale_communities
+    )
     st.reports_regenerated = generate_reports(db, llm, settings, min_size=MIN_SIZE)
 
     embed_reported_communities(db, embedder)
-    embed_nodes(db, embedder, [x for x in VECTOR_LABELS if x != "Community"], only_missing=True)
+    embed_nodes(
+        db, embedder, [x for x in VECTOR_LABELS if x != "Community"], only_missing=True
+    )
     drop_projection(db)  # the tg_ppr projection predates this run's graph changes
     _write_watermark(settings, done_at)
     return st

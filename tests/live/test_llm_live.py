@@ -16,7 +16,11 @@ def test_structured_live(tmp_path):
     ensure_model(settings)
     llm = OllamaLLM(settings, tmp_path / "c.sqlite")
     out = llm.structured(
-        system="Answer with JSON.", user="What is the capital of France?", schema=Answer, role="answer", max_tokens=256
+        system="Answer with JSON.",
+        user="What is the capital of France?",
+        schema=Answer,
+        role="answer",
+        max_tokens=256,
     )
     assert "paris" in out.capital.lower()
     assert llm.tracker.calls == 1 and llm.tracker.completion_tokens > 0

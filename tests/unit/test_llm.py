@@ -21,7 +21,12 @@ class Out(BaseModel):
 
 
 def ok(content):
-    return {"message": {"content": content}, "prompt_eval_count": 100, "eval_count": 10, "done": True}
+    return {
+        "message": {"content": content},
+        "prompt_eval_count": 100,
+        "eval_count": 10,
+        "done": True,
+    }
 
 
 def test_structured_caches(tmp_path, respx_mock, settings):
@@ -34,7 +39,10 @@ def test_structured_caches(tmp_path, respx_mock, settings):
     assert body["model"] == "qwen3.5:9b" and body["format"]["properties"]["x"]
     assert body["options"]["temperature"] == 0 and body["think"] is False
     assert body["stream"] is False and body["keep_alive"] == "30m"
-    assert body["options"]["num_ctx"] == settings.llm_num_ctx and body["options"]["num_predict"] == 4096
+    assert (
+        body["options"]["num_ctx"] == settings.llm_num_ctx
+        and body["options"]["num_predict"] == 4096
+    )
 
 
 def test_cache_persists_and_creates_parent(tmp_path, respx_mock, settings):
@@ -65,18 +73,26 @@ def test_text_returns_content(tmp_path, respx_mock, settings):
 def test_invalid_json_retries_then_fails(tmp_path, respx_mock, settings):
     route = respx_mock.post(URL).respond(json=ok('{"x": "not-int"'))
     with pytest.raises(LLMFailure) as e:
-        OllamaLLM(settings, tmp_path / "c.sqlite").structured(system="s", user="u", schema=Out, role="extract")
+        OllamaLLM(settings, tmp_path / "c.sqlite").structured(
+            system="s", user="u", schema=Out, role="extract"
+        )
     assert e.value.reason == "invalid_json" and route.call_count == 2
 
 
 def test_invalid_json_repaired_on_retry(tmp_path, respx_mock, settings):
     route = respx_mock.post(URL).mock(
-        side_effect=[httpx.Response(200, json=ok("oops")), httpx.Response(200, json=ok('{"x": 2}'))]
+        side_effect=[
+            httpx.Response(200, json=ok("oops")),
+            httpx.Response(200, json=ok('{"x": 2}')),
+        ]
     )
     llm = OllamaLLM(settings, tmp_path / "c.sqlite")
     assert llm.structured(system="s", user="u", schema=Out, role="extract").x == 2
     msgs = json.loads(route.calls[1].request.content)["messages"]
-    assert msgs[-2] == {"role": "assistant", "content": "oops"} and msgs[-1]["role"] == "user"
+    assert (
+        msgs[-2] == {"role": "assistant", "content": "oops"}
+        and msgs[-1]["role"] == "user"
+    )
 
 
 def test_failures_not_cached(tmp_path, respx_mock, settings):
@@ -91,14 +107,18 @@ def test_failures_not_cached(tmp_path, respx_mock, settings):
 def test_timeout_retries_then_fails(tmp_path, respx_mock, settings):
     route = respx_mock.post(URL).mock(side_effect=httpx.ReadTimeout("t"))
     with pytest.raises(LLMFailure) as e:
-        OllamaLLM(settings, tmp_path / "c.sqlite").text(system="s", user="u", role="answer")
+        OllamaLLM(settings, tmp_path / "c.sqlite").text(
+            system="s", user="u", role="answer"
+        )
     assert e.value.reason == "timeout" and route.call_count == 2
 
 
 def test_connection_error_is_timeout(tmp_path, respx_mock, settings):
     route = respx_mock.post(URL).mock(side_effect=httpx.ConnectError("down"))
     with pytest.raises(LLMFailure) as e:
-        OllamaLLM(settings, tmp_path / "c.sqlite").text(system="s", user="u", role="answer")
+        OllamaLLM(settings, tmp_path / "c.sqlite").text(
+            system="s", user="u", role="answer"
+        )
     assert e.value.reason == "timeout" and route.call_count == 2
 
 
@@ -116,17 +136,24 @@ def test_http_400_think_retried_without_think(tmp_path, respx_mock, settings):
     assert "think" not in json.loads(route.calls[1].request.content)
 
 
-@pytest.mark.parametrize("status,body", [(400, {"error": "bad"}), (404, {"error": "think"}), (500, {"error": "boom"})])
+@pytest.mark.parametrize(
+    "status,body",
+    [(400, {"error": "bad"}), (404, {"error": "think"}), (500, {"error": "boom"})],
+)
 def test_http_error(tmp_path, respx_mock, settings, status, body):
     route = respx_mock.post(URL).respond(status, json=body)
     with pytest.raises(LLMFailure) as e:
-        OllamaLLM(settings, tmp_path / "c.sqlite").text(system="s", user="u", role="answer")
+        OllamaLLM(settings, tmp_path / "c.sqlite").text(
+            system="s", user="u", role="answer"
+        )
     assert e.value.reason == "http_error" and route.call_count == 1
 
 
 def test_map_structured_isolates_failures(tmp_path, respx_mock, settings):
     respx_mock.post(URL).mock(
-        side_effect=lambda req: httpx.Response(200, json=ok('{"x": 1}' if b"u1" in req.content else "bad"))
+        side_effect=lambda req: httpx.Response(
+            200, json=ok('{"x": 1}' if b"u1" in req.content else "bad")
+        )
     )
     res = OllamaLLM(settings, tmp_path / "c.sqlite").map_structured(
         [LLMItem("a", "s", "u1"), LLMItem("b", "s", "u2")], schema=Out, role="extract"
@@ -145,13 +172,17 @@ def test_map_structured_threaded(tmp_path, respx_mock, settings):
 
 
 def test_ensure_model_missing(respx_mock, settings):
-    respx_mock.get("http://localhost:11434/api/tags").respond(json={"models": [{"name": "other:1b"}]})
+    respx_mock.get("http://localhost:11434/api/tags").respond(
+        json={"models": [{"name": "other:1b"}]}
+    )
     with pytest.raises(RuntimeError, match="ollama pull qwen3.5:9b"):
         ensure_model(settings)
 
 
 def test_ensure_model_present(respx_mock, settings):
-    respx_mock.get("http://localhost:11434/api/tags").respond(json={"models": [{"name": "qwen3.5:9b"}]})
+    respx_mock.get("http://localhost:11434/api/tags").respond(
+        json={"models": [{"name": "qwen3.5:9b"}]}
+    )
     ensure_model(settings)
 
 
@@ -161,7 +192,12 @@ def test_fake_llm_records_and_raises():
     assert fake.text(system="s2", user="u2", role="answer") == "hi"
     with pytest.raises(LLMFailure):
         fake.text(system="s", user="u", role="router")
-    assert fake.calls[0] == {"system": "s", "user": "u", "schema": Out, "role": "extract"}
+    assert fake.calls[0] == {
+        "system": "s",
+        "user": "u",
+        "schema": Out,
+        "role": "extract",
+    }
     assert len(fake.calls) == 3 and fake.tracker.calls == 3
 
 
@@ -170,7 +206,9 @@ def test_fake_llm_callable_map():
         return ValueError("boom") if user == "bad" else Out(x=int(user))
 
     fake = FakeLLM(resp)
-    res = fake.map_structured([LLMItem("a", "s", "1"), LLMItem("b", "s", "bad")], schema=Out, role="extract")
+    res = fake.map_structured(
+        [LLMItem("a", "s", "1"), LLMItem("b", "s", "bad")], schema=Out, role="extract"
+    )
     assert res["a"] == Out(x=1) and isinstance(res["b"], LLMFailure)
 
 
@@ -208,5 +246,7 @@ def test_retry_budget_pinned_validation_then_timeouts(tmp_path, respx_mock, sett
         ]
     )
     with pytest.raises(LLMFailure) as e:
-        OllamaLLM(settings, tmp_path / "c.sqlite").structured(system="s", user="u", schema=Out, role="extract")
+        OllamaLLM(settings, tmp_path / "c.sqlite").structured(
+            system="s", user="u", schema=Out, role="extract"
+        )
     assert e.value.reason == "timeout" and route.call_count == 3

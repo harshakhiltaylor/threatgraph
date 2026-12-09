@@ -20,8 +20,14 @@ def test_parse_counts_and_skips():
     assert "Cozy Bear" in g.props["aliases"] and "APT29" not in g.props["aliases"]
     assert any(e.type == "USES" and e.props["procedure"] for e in b.edges)
     assert {e.type for e in b.edges} >= {
-        "IN_TACTIC", "SUBTECHNIQUE_OF", "USES", "ATTRIBUTED_TO",
-        "MITIGATES", "DETECTS", "HAS_ANALYTIC", "USES_DATA",
+        "IN_TACTIC",
+        "SUBTECHNIQUE_OF",
+        "USES",
+        "ATTRIBUTED_TO",
+        "MITIGATES",
+        "DETECTS",
+        "HAS_ANALYTIC",
+        "USES_DATA",
     }
     assert all(e.source == "attack" for e in b.edges)
     assert _node(b, "AN0001").props["platforms"]
@@ -32,7 +38,9 @@ def test_node_props():
     t = _node(b, "T1059.001")
     assert t.label == "Technique" and t.props["is_subtechnique"] is True
     assert t.props["attack_version"] == "20.1" and t.props["platforms"] == ["Windows"]
-    assert t.props["url"].endswith("T1059.001") and t.props["stix_id"].startswith("attack-pattern--")
+    assert t.props["url"].endswith("T1059.001") and t.props["stix_id"].startswith(
+        "attack-pattern--"
+    )
     assert _node(b, "S0154").props["kind"] == "malware"
     assert _node(b, "S0002").props["kind"] == "tool"
     assert _node(b, "TA0002").props["shortname"] == "execution"
@@ -49,11 +57,27 @@ def test_edges_direction_and_drops():
     assert ("SUBTECHNIQUE_OF", ("Technique", "T1059.001"), ("Technique", "T1059")) in E
     assert ("ATTRIBUTED_TO", ("Campaign", "C0024"), ("ThreatActor", "G0016")) in E
     assert ("MITIGATES", ("Mitigation", "M1032"), ("Technique", "T1059.001")) in E
-    assert ("DETECTS", ("DetectionStrategy", "DET0001"), ("Technique", "T1059.001")) in E
-    assert ("HAS_ANALYTIC", ("DetectionStrategy", "DET0001"), ("Analytic", "AN0001")) in E
+    assert (
+        "DETECTS",
+        ("DetectionStrategy", "DET0001"),
+        ("Technique", "T1059.001"),
+    ) in E
+    assert (
+        "HAS_ANALYTIC",
+        ("DetectionStrategy", "DET0001"),
+        ("Analytic", "AN0001"),
+    ) in E
     assert ("USES_DATA", ("Analytic", "AN0001"), ("DataComponent", "DC0001")) in E
-    assert not [e for e in b.edges if "T9999" in (e.src[1], e.dst[1]) or "T1086" in (e.src[1], e.dst[1])]
-    u = next(e for e in b.edges if e.type == "USES" and e.src[1] == "G0016" and e.dst[1] == "T1190")
+    assert not [
+        e
+        for e in b.edges
+        if "T9999" in (e.src[1], e.dst[1]) or "T1086" in (e.src[1], e.dst[1])
+    ]
+    u = next(
+        e
+        for e in b.edges
+        if e.type == "USES" and e.src[1] == "G0016" and e.dst[1] == "T1190"
+    )
     assert u.props["refs"] == ["https://example.com/a"]
 
 
@@ -79,13 +103,34 @@ def test_revoked_map(tmp_settings):
 
 def test_revoked_chain_and_cycle(tmp_path):
     def o(i, eid, **kw):
-        return {"type": "attack-pattern", "id": f"attack-pattern--{i}", "revoked": kw.get("revoked", False),
-                "external_references": [{"source_name": "mitre-attack", "external_id": eid}]}
+        return {
+            "type": "attack-pattern",
+            "id": f"attack-pattern--{i}",
+            "revoked": kw.get("revoked", False),
+            "external_references": [
+                {"source_name": "mitre-attack", "external_id": eid}
+            ],
+        }
+
     def r(a, b):
-        return {"type": "relationship", "relationship_type": "revoked-by",
-                "source_ref": f"attack-pattern--{a}", "target_ref": f"attack-pattern--{b}"}
-    objs = [o(1, "T1", revoked=True), o(2, "T2", revoked=True), o(3, "T3"),
-            o(4, "T4", revoked=True), o(5, "T5", revoked=True), r(1, 2), r(2, 3), r(4, 5), r(5, 4)]
+        return {
+            "type": "relationship",
+            "relationship_type": "revoked-by",
+            "source_ref": f"attack-pattern--{a}",
+            "target_ref": f"attack-pattern--{b}",
+        }
+
+    objs = [
+        o(1, "T1", revoked=True),
+        o(2, "T2", revoked=True),
+        o(3, "T3"),
+        o(4, "T4", revoked=True),
+        o(5, "T5", revoked=True),
+        r(1, 2),
+        r(2, 3),
+        r(4, 5),
+        r(5, 4),
+    ]
     p = tmp_path / "b.json"
     p.write_text(json.dumps({"type": "bundle", "objects": objs}))
     m = revoked_map(p)

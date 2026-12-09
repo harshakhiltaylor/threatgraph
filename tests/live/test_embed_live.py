@@ -16,8 +16,11 @@ def test_bge_embedder_dim(settings):
 
 def test_bge_reranker_orders(settings):
     r = BgeReranker(settings.rerank_model, device=settings.torch_device)
-    s = r.score("ransomware spreading over RDP", [
-        "Attackers used exposed RDP to deploy ransomware.",
-        "Chocolate cake recipe with butter and sugar.",
-    ])
+    s = r.score(
+        "ransomware spreading over RDP",
+        [
+            "Attackers used exposed RDP to deploy ransomware.",
+            "Chocolate cake recipe with butter and sugar.",
+        ],
+    )
     assert all(isinstance(x, float) for x in s) and s[0] > s[1]

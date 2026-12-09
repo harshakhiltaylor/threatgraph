@@ -18,13 +18,34 @@ MAX_EVIDENCE_CHARS = 300
 # Generic references that must never become an endpoint or a ThreatActor entity.
 GENERIC_ACTOR_TERMS = frozenset(
     {
-        "actor", "actors", "cyber actors", "threat actors", "threat actor", "malicious actors",
-        "apt actors", "the actors", "the group", "group", "the actor", "hackers", "the hackers",
-        "adversaries", "the adversaries", "attackers", "the attackers", "the threat actors",
-        "malicious cyber actors", "they", "the malware", "the attacker", "the adversary",
+        "actor",
+        "actors",
+        "cyber actors",
+        "threat actors",
+        "threat actor",
+        "malicious actors",
+        "apt actors",
+        "the actors",
+        "the group",
+        "group",
+        "the actor",
+        "hackers",
+        "the hackers",
+        "adversaries",
+        "the adversaries",
+        "attackers",
+        "the attackers",
+        "the threat actors",
+        "malicious cyber actors",
+        "they",
+        "the malware",
+        "the attacker",
+        "the adversary",
     }
 )
-_GENERIC_LAST_WORDS = frozenset({"actor", "actors", "hackers", "adversaries", "attackers"})
+_GENERIC_LAST_WORDS = frozenset(
+    {"actor", "actors", "hackers", "adversaries", "attackers"}
+)
 
 # Defender / author organisations and roles that must never become a ThreatActor or Campaign.
 # Matched as whole-word sequences of the lowercased alphanumeric words of a name, so
@@ -51,10 +72,23 @@ _REPAIRABLE_TARGET = {
 
 _UNICODE_MAP = str.maketrans(
     {
-        "\u2018": "'", "\u2019": "'", "\u201a": "'", "\u201b": "'",
-        "\u201c": '"', "\u201d": '"', "\u201e": '"', "\u201f": '"',
-        "\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2013": "-", "\u2014": "-",
-        "\u2015": "-", "\u2212": "-", "\u00a0": " ", "\u2026": "...",
+        "\u2018": "'",
+        "\u2019": "'",
+        "\u201a": "'",
+        "\u201b": "'",
+        "\u201c": '"',
+        "\u201d": '"',
+        "\u201e": '"',
+        "\u201f": '"',
+        "\u2010": "-",
+        "\u2011": "-",
+        "\u2012": "-",
+        "\u2013": "-",
+        "\u2014": "-",
+        "\u2015": "-",
+        "\u2212": "-",
+        "\u00a0": " ",
+        "\u2026": "...",
     }
 )
 
@@ -112,7 +146,9 @@ def is_generic_actor(name: str) -> bool:
     return " ".join(words) in GENERIC_ACTOR_TERMS or words[-1] in _GENERIC_LAST_WORDS
 
 
-_SHORT_TERM_CHARS = 3  # "asd", "nis", "cse"...: too ambiguous to match inside a longer name
+_SHORT_TERM_CHARS = (
+    3  # "asd", "nis", "cse"...: too ambiguous to match inside a longer name
+)
 
 
 def is_defender(name: str) -> bool:
@@ -143,9 +179,13 @@ def merge_extractions(a: ChunkExtraction, b: ChunkExtraction) -> ChunkExtraction
     for r in [*a.relations, *b.relations]:
         rels.setdefault((normalize_name(r.source), r.type, normalize_name(r.target)), r)
     for x in [*a.behaviors, *b.behaviors]:
-        behs.setdefault((normalize_name(x.actor_or_software), x.behavior[:80].casefold()), x)
+        behs.setdefault(
+            (normalize_name(x.actor_or_software), x.behavior[:80].casefold()), x
+        )
     return ChunkExtraction(
-        entities=list(ents.values()), relations=list(rels.values()), behaviors=list(behs.values())
+        entities=list(ents.values()),
+        relations=list(rels.values()),
+        behaviors=list(behs.values()),
     )
 
 
@@ -188,7 +228,10 @@ def filter_ungrounded(
 
     relations = []
     for r in ex.relations:
-        if normalize_name(r.source) in defenders or normalize_name(r.target) in defenders:
+        if (
+            normalize_name(r.source) in defenders
+            or normalize_name(r.target) in defenders
+        ):
             st.dropped_defender += 1
             continue
         if not grounded(r.evidence):
@@ -219,7 +262,9 @@ def filter_ungrounded(
     behaviors = []
     for b in ex.behaviors:
         actor = normalize_name(b.actor_or_software)
-        if actor in defenders or (actor not in typed and is_defender(b.actor_or_software)):
+        if actor in defenders or (
+            actor not in typed and is_defender(b.actor_or_software)
+        ):
             st.dropped_defender += 1
         else:
             behaviors.append(b)
@@ -266,7 +311,10 @@ def extract_chunks(
             for uid in live
         ]
         glean = llm.map_structured(
-            items, schema=ChunkExtraction, role="extract", max_tokens=settings.extract_max_tokens
+            items,
+            schema=ChunkExtraction,
+            role="extract",
+            max_tokens=settings.extract_max_tokens,
         )
         for uid in live:
             g = glean.get(uid)
@@ -276,7 +324,9 @@ def extract_chunks(
                 st.glean_failed += 1
 
     out = {
-        uid: filter_ungrounded(r, by_uid[uid][0].text, st) if isinstance(r, ChunkExtraction) else r
+        uid: filter_ungrounded(r, by_uid[uid][0].text, st)
+        if isinstance(r, ChunkExtraction)
+        else r
         for uid, r in results.items()
     }
     log.debug("extraction stats: %s", st.summary())

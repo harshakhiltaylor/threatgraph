@@ -12,7 +12,12 @@ if TYPE_CHECKING:
 UNION_LIST_PROPS = {"aliases", "reported_descriptions"}
 # Managed by the loader on edges; never accepted from caller props.
 _EDGE_RESERVED = {
-    "sources", "support_count", "confidence", "evidence", "authoritative", "updated_at",
+    "sources",
+    "support_count",
+    "confidence",
+    "evidence",
+    "authoritative",
+    "updated_at",
 }
 
 _NODE_Q = """
@@ -127,7 +132,13 @@ def normalize_batch(batch: GraphBatch) -> GraphBatch:
         prev = edges.get(key)
         if prev is None:
             edges[key] = EdgeRow(
-                e.type, e.src, e.dst, e.source, dict(e.props), e.confidence, tuple(_dedup(e.evidence))
+                e.type,
+                e.src,
+                e.dst,
+                e.source,
+                dict(e.props),
+                e.confidence,
+                tuple(_dedup(e.evidence)),
             )
         else:
             edges[key] = EdgeRow(
@@ -146,7 +157,12 @@ def normalize_batch(batch: GraphBatch) -> GraphBatch:
 
 
 def _node_row(n: NodeRow) -> dict:
-    row: dict = {"uid": n.uid, "props": {}, "aliases": None, "reported_descriptions": None}
+    row: dict = {
+        "uid": n.uid,
+        "props": {},
+        "aliases": None,
+        "reported_descriptions": None,
+    }
     for k, v in n.props.items():
         if k.startswith("_") or k == "uid":
             continue
@@ -160,7 +176,11 @@ def _node_row(n: NodeRow) -> dict:
 
 
 def _edge_row(e: EdgeRow) -> dict:
-    props = {k: v for k, v in e.props.items() if not k.startswith("_") and k not in _EDGE_RESERVED}
+    props = {
+        k: v
+        for k, v in e.props.items()
+        if not k.startswith("_") and k not in _EDGE_RESERVED
+    }
     return {
         "src": e.src[1],
         "dst": e.dst[1],
@@ -194,7 +214,9 @@ def _rounds(rows: list[dict]) -> list[list[dict]]:
     return rounds
 
 
-def load_batch(db: GraphDB, batch: GraphBatch, chunk_size: int = 1000) -> dict[str, int]:
+def load_batch(
+    db: GraphDB, batch: GraphBatch, chunk_size: int = 1000
+) -> dict[str, int]:
     """Load ``batch`` (normalised first). Returns node rows per label and edges per
     type actually written (edges whose endpoint is missing are dropped, not counted)."""
     _validate(batch)
@@ -214,7 +236,9 @@ def load_batch(db: GraphDB, batch: GraphBatch, chunk_size: int = 1000) -> dict[s
         counts[label] = len(rows)
     for (typ, src, dst), rows in edges.items():
         q = _EDGE_Q.format(type=typ, src=src, dst=dst)
-        written: set[str] = set()  # distinct relationships: rows from several sources share one
+        written: set[str] = (
+            set()
+        )  # distinct relationships: rows from several sources share one
         for rnd in _rounds(rows):
             for part in _chunks(rnd, chunk_size):
                 for res in db.run(q, rows=part):

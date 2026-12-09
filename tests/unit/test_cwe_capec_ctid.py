@@ -22,7 +22,10 @@ def test_cwe_details():
     assert all(n.label == "Weakness" for n in b.nodes)
     n = next(n for n in b.nodes if n.uid == "CWE-77")
     assert n.props["name"] == "Command Injection" and n.props["abstraction"] == "Class"
-    assert n.props["description"] == "The product constructs a command using externally-influenced input."
+    assert (
+        n.props["description"]
+        == "The product constructs a command using externally-influenced input."
+    )
     child = [(e.src, e.dst) for e in b.edges if e.type == "CHILD_OF"]
     assert child == [(("Weakness", "CWE-77"), ("Weakness", "CWE-74"))]
     pats = {e.dst for e in b.edges if e.type == "EXPLOITED_BY_PATTERN"}
@@ -40,7 +43,9 @@ def test_cwe_zip_matches_xml(tmp_path):
 
 def test_capec_maps_to():
     b = parse_capec(FIX / "capec_mini.xml")
-    assert ("AttackPattern", "CAPEC-88") in {e.src for e in b.edges if e.type == "MAPS_TO"}
+    assert ("AttackPattern", "CAPEC-88") in {
+        e.src for e in b.edges if e.type == "MAPS_TO"
+    }
 
 
 def test_capec_normalises_and_skips():
@@ -76,7 +81,10 @@ def test_ctid_details():
         ("CVE-2021-7777", "T1000", "primary_impact"),
     }
     assert len(b.edges) == 5  # duplicate deduped
-    assert all(e.source == "ctid" and e.src[0] == "Vulnerability" and e.dst[0] == "Technique" for e in b.edges)
+    assert all(
+        e.source == "ctid" and e.src[0] == "Vulnerability" and e.dst[0] == "Technique"
+        for e in b.edges
+    )
 
 
 def test_ctid_chain_and_cycle():
@@ -88,10 +96,12 @@ def test_ctid_chain_and_cycle():
 
 
 def test_unmapped_ids():
-    b = GraphBatch(edges=[
-        EdgeRow("ENABLES", ("Vulnerability", "CVE-1"), ("Technique", "T1"), "ctid"),
-        EdgeRow("ENABLES", ("Vulnerability", "CVE-1"), ("Technique", "T2"), "ctid"),
-    ])
+    b = GraphBatch(
+        edges=[
+            EdgeRow("ENABLES", ("Vulnerability", "CVE-1"), ("Technique", "T1"), "ctid"),
+            EdgeRow("ENABLES", ("Vulnerability", "CVE-1"), ("Technique", "T2"), "ctid"),
+        ]
+    )
     assert unmapped_ids(b, {"T1"}) == {"T2"}
 
 

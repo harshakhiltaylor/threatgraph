@@ -62,7 +62,14 @@ REL_TYPES = frozenset(
 ENTITY_LABELS = (
     "ThreatActor", "Software", "Technique", "Campaign", "Product", "Mitigation", "Vulnerability"
 )  # fmt: skip
-VECTOR_LABELS = ("Technique", "ThreatActor", "Software", "Vulnerability", "Chunk", "Community")
+VECTOR_LABELS = (
+    "Technique",
+    "ThreatActor",
+    "Software",
+    "Vulnerability",
+    "Chunk",
+    "Community",
+)
 
 
 def apply_schema(db: GraphDB, embed_dim: int) -> None:
@@ -77,7 +84,9 @@ def apply_schema(db: GraphDB, embed_dim: int) -> None:
         f"CREATE FULLTEXT INDEX entity_names IF NOT EXISTS FOR (n:{labels}) "
         "ON EACH [n.name, n.aliases_text, n.uid]"
     )
-    db.run("CREATE FULLTEXT INDEX chunk_text IF NOT EXISTS FOR (n:`Chunk`) ON EACH [n.text]")
+    db.run(
+        "CREATE FULLTEXT INDEX chunk_text IF NOT EXISTS FOR (n:`Chunk`) ON EACH [n.text]"
+    )
     for label in VECTOR_LABELS:
         db.run(
             f"CREATE VECTOR INDEX {label.lower()}_emb IF NOT EXISTS FOR (n:`{label}`) "

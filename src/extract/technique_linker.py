@@ -99,7 +99,9 @@ RETURN t.uid AS uid, t.name AS name, t.description AS description, t.embedding A
 
 
 class TechniqueLinker:
-    def __init__(self, db: GraphDB, embedder: Embedder, llm: LLM, settings: Settings, k: int = 20):
+    def __init__(
+        self, db: GraphDB, embedder: Embedder, llm: LLM, settings: Settings, k: int = 20
+    ):
         self.db = db
         self.embedder = embedder
         self.llm = llm
@@ -107,9 +109,13 @@ class TechniqueLinker:
         self.k = k
 
     # --- candidates -------------------------------------------------------
-    def _candidates(self, text: str, vec: np.ndarray) -> list[tuple[TechniqueCandidate, str]]:
+    def _candidates(
+        self, text: str, vec: np.ndarray
+    ) -> list[tuple[TechniqueCandidate, str]]:
         upper = text.upper()
-        regex = sorted(extract_ids(text)["technique"], key=lambda u: (upper.find(u.upper()), u))
+        regex = sorted(
+            extract_ids(text)["technique"], key=lambda u: (upper.find(u.upper()), u)
+        )
         hits = [uid for uid, _ in vector_query(self.db, "technique_emb", vec, self.k)]
         ordered = list(dict.fromkeys([*regex, *hits]))
         if not ordered:
@@ -129,7 +135,12 @@ class TechniqueLinker:
                 e = np.asarray(r["emb"], dtype=float)
                 en = float(np.linalg.norm(e))
                 score = float(q @ e / (qn * en)) if en > 0 else 0.0
-            out.append((TechniqueCandidate(uid, r["name"] or "", score), r["description"] or ""))
+            out.append(
+                (
+                    TechniqueCandidate(uid, r["name"] or "", score),
+                    r["description"] or "",
+                )
+            )
             if len(out) >= self.k:
                 break
         return out
@@ -140,7 +151,9 @@ class TechniqueLinker:
 
     # --- linking ----------------------------------------------------------
     @staticmethod
-    def _block(i: int, b: ExtractedBehavior, cs: list[tuple[TechniqueCandidate, str]]) -> str:
+    def _block(
+        i: int, b: ExtractedBehavior, cs: list[tuple[TechniqueCandidate, str]]
+    ) -> str:
         lines = [f"{c.uid} | {_esc(c.name)} | {_esc(d)[:_DESC_CHARS]}" for c, d in cs]
         return (
             f'<behavior index="{i}">\n'
@@ -152,10 +165,17 @@ class TechniqueLinker:
         )
 
     @classmethod
-    def _prompt(cls, batch: list[ExtractedBehavior], cands: list[list[tuple[TechniqueCandidate, str]]]) -> str:
+    def _prompt(
+        cls,
+        batch: list[ExtractedBehavior],
+        cands: list[list[tuple[TechniqueCandidate, str]]],
+    ) -> str:
         blocks = [cls._block(i, b, cs) for i, (b, cs) in enumerate(zip(batch, cands))]
         n = len(batch)
-        return "\n".join(blocks) + f"\nThere are {n} behaviours (index 0 to {n - 1}). Return exactly {n} items."
+        return (
+            "\n".join(blocks)
+            + f"\nThere are {n} behaviours (index 0 to {n - 1}). Return exactly {n} items."
+        )
 
     @classmethod
     def _fits(cls, batch, cands) -> bool:
@@ -172,7 +192,9 @@ class TechniqueLinker:
             ):
                 end += 1
             if end == start + 1:
-                while cands[start] and not self._fits(behaviors[start:end], cands[start:end]):
+                while cands[start] and not self._fits(
+                    behaviors[start:end], cands[start:end]
+                ):
                     cands[start] = cands[start][:-1]
             ranges.append((start, end))
             start = end
@@ -182,11 +204,15 @@ class TechniqueLinker:
         if not behaviors:
             return []
         vecs = self.embedder.embed([_text(b) for b in behaviors])
-        all_cands = [self._candidates(_text(b), vecs[i]) for i, b in enumerate(behaviors)]
+        all_cands = [
+            self._candidates(_text(b), vecs[i]) for i, b in enumerate(behaviors)
+        ]
         out: list[LinkedBehavior] = []
         for start, end in self._pack(behaviors, all_cands):
             batch, cands = behaviors[start:end], all_cands[start:end]
-            allowed = [{c.uid for c, _ in cs} for cs in cands]  # whitelist = exactly what the LLM saw
+            allowed = [
+                {c.uid for c, _ in cs} for cs in cands
+            ]  # whitelist = exactly what the LLM saw
             try:
                 decision = self.llm.structured(
                     system=SYSTEM,
@@ -206,7 +232,9 @@ class TechniqueLinker:
                 by_text.setdefault(_norm(b.behavior), []).append(j)
             done: set[int] = set()
             for item in decision.items:
-                echo = by_text.get(_norm(item.behavior)) if item.behavior.strip() else None
+                echo = (
+                    by_text.get(_norm(item.behavior)) if item.behavior.strip() else None
+                )
                 if echo and len(echo) == 1:
                     i = echo[0]  # unique echo beats a possibly shifted index
                 elif 0 <= item.index < len(batch):
@@ -214,7 +242,9 @@ class TechniqueLinker:
                 else:
                     continue
                 if i in done:
-                    log.warning("technique link: duplicate item for behaviour %d ignored", i)
+                    log.warning(
+                        "technique link: duplicate item for behaviour %d ignored", i
+                    )
                     continue
                 done.add(i)
                 for raw in item.technique_ids:

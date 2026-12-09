@@ -12,8 +12,12 @@ USES = ("ThreatActor", "G0016"), ("Technique", "T1190")
 def _base():
     return GraphBatch(
         [
-            NodeRow("ThreatActor", "G0016", {"name": "APT29", "aliases": ["Cozy Bear"]}),
-            NodeRow("Technique", "T1190", {"name": "Exploit Public-Facing Application"}),
+            NodeRow(
+                "ThreatActor", "G0016", {"name": "APT29", "aliases": ["Cozy Bear"]}
+            ),
+            NodeRow(
+                "Technique", "T1190", {"name": "Exploit Public-Facing Application"}
+            ),
         ],
         [EdgeRow("USES", *USES, "attack", {"procedure": "x"})],
     )
@@ -27,7 +31,11 @@ def test_idempotent_and_provenance(db):
     assert db.run("MATCH (n) RETURN count(n) AS c")[0]["c"] == 2
     llm = GraphBatch(
         [NodeRow("ThreatActor", "G0016", {"aliases": ["Midnight Blizzard"]})],
-        [EdgeRow("USES", *USES, "llm", {"procedure": "OVERWRITE"}, 0.7, ("doc:AA1#0",))],
+        [
+            EdgeRow(
+                "USES", *USES, "llm", {"procedure": "OVERWRITE"}, 0.7, ("doc:AA1#0",)
+            )
+        ],
     )
     load_batch(db, llm)
     q = (
@@ -35,7 +43,13 @@ def test_idempotent_and_provenance(db):
         " r.procedure AS p, r.evidence AS e, r.authoritative AS a"
     )
     r = db.run(q)[0]
-    assert r == {"s": ["attack", "llm"], "c": 2, "p": "x", "e": ["doc:AA1#0"], "a": True}
+    assert r == {
+        "s": ["attack", "llm"],
+        "c": 2,
+        "p": "x",
+        "e": ["doc:AA1#0"],
+        "a": True,
+    }
     assert set(db.run("MATCH (n {uid:'G0016'}) RETURN n.aliases AS a")[0]["a"]) == {
         "Cozy Bear",
         "Midnight Blizzard",
@@ -86,9 +100,19 @@ def test_llm_only_edge_not_authoritative_and_underscore_skipped(db):
         NodeRow("ThreatActor", "ta:y", {"name": "Y", "_tmp": 1}),
         NodeRow("Technique", "T1", {"name": "t"}),
     ]
-    e = EdgeRow("USES", ("ThreatActor", "ta:y"), ("Technique", "T1"), "llm", {"k": 1}, 0.9, ("c#0",))
+    e = EdgeRow(
+        "USES",
+        ("ThreatActor", "ta:y"),
+        ("Technique", "T1"),
+        "llm",
+        {"k": 1},
+        0.9,
+        ("c#0",),
+    )
     load_batch(db, GraphBatch(nodes, [e]))
-    r = db.run("MATCH ()-[r:USES]->() RETURN r.authoritative AS a, r.k AS k, r.support_count AS c")[0]
+    r = db.run(
+        "MATCH ()-[r:USES]->() RETURN r.authoritative AS a, r.k AS k, r.support_count AS c"
+    )[0]
     assert r == {"a": False, "k": 1, "c": 1}
     assert db.run("MATCH (n {uid:'ta:y'}) RETURN n._tmp AS t")[0]["t"] is None
 
@@ -96,19 +120,29 @@ def test_llm_only_edge_not_authoritative_and_underscore_skipped(db):
 def test_counts_edges_actually_written_and_normalizes(db):
     apply_schema(db, 32)
     b = _base()
-    b.nodes.append(NodeRow("ThreatActor", "G0016", {"aliases": ["cozy bear", "The Dukes"]}))
+    b.nodes.append(
+        NodeRow("ThreatActor", "G0016", {"aliases": ["cozy bear", "The Dukes"]})
+    )
     b.edges.append(EdgeRow("USES", *USES, "attack", {"procedure": "dup"}))
-    b.edges.append(EdgeRow("USES", ("ThreatActor", "G0016"), ("Technique", "T9999"), "attack"))
+    b.edges.append(
+        EdgeRow("USES", ("ThreatActor", "G0016"), ("Technique", "T9999"), "attack")
+    )
     counts = load_batch(db, b)
     assert counts == {"ThreatActor": 1, "Technique": 1, "USES": 1}
-    r = db.run("MATCH (n {uid:'G0016'})-[r:USES]->() RETURN n.aliases AS a, r.support_count AS c, r.procedure AS p")
+    r = db.run(
+        "MATCH (n {uid:'G0016'})-[r:USES]->() RETURN n.aliases AS a, r.support_count AS c, r.procedure AS p"
+    )
     assert r == [{"a": ["Cozy Bear", "The Dukes"], "c": 1, "p": "x"}]
 
 
 def test_same_edge_from_two_sources_in_one_batch(db):
     apply_schema(db, 32)
     b = _base()
-    b.edges.append(EdgeRow("USES", *USES, "llm", {"procedure": "OVERWRITE", "extra": 1}, 0.7, ("c#0",)))
+    b.edges.append(
+        EdgeRow(
+            "USES", *USES, "llm", {"procedure": "OVERWRITE", "extra": 1}, 0.7, ("c#0",)
+        )
+    )
     b.edges.append(EdgeRow("USES", *USES, "misp"))
     assert load_batch(db, b)["USES"] == 1
     q = "MATCH ()-[r:USES]->() RETURN r.sources AS s, r.support_count AS c, r.procedure AS p, r.extra AS x"
@@ -147,5 +181,7 @@ def test_edge_updated_at_set_on_create_and_source_change_only(db):
     load_batch(db, other)
     assert db.run(q)[0]["t"] == t2
     # caller props cannot set it
-    load_batch(db, GraphBatch([], [EdgeRow("USES", *USES, "attack", {"updated_at": "x"})]))
+    load_batch(
+        db, GraphBatch([], [EdgeRow("USES", *USES, "attack", {"updated_at": "x"})])
+    )
     assert db.run(q)[0]["t"] == t2

@@ -34,7 +34,9 @@ def _read(path: Path) -> bytes:
         with zipfile.ZipFile(path) as zf:
             members = [n for n in zf.namelist() if n.lower().endswith(".xml")]
             if len(members) != 1:
-                raise ValueError(f"expected exactly one XML member in {path}, got {members}")
+                raise ValueError(
+                    f"expected exactly one XML member in {path}, got {members}"
+                )
             return zf.read(members[0])
     return path.read_bytes()
 
@@ -117,7 +119,9 @@ def parse_capec(path: Path, revoked: dict[str, str] | None = None) -> GraphBatch
     """
     root = _root(Path(path).read_bytes())
     batch = GraphBatch()
-    for ap in root.xpath("//*[local-name()='Attack_Patterns']/*[local-name()='Attack_Pattern']"):
+    for ap in root.xpath(
+        "//*[local-name()='Attack_Patterns']/*[local-name()='Attack_Pattern']"
+    ):
         if ap.get("Status") == "Deprecated" or not ap.get("ID"):
             continue
         uid = f"CAPEC-{ap.get('ID')}"
@@ -147,7 +151,9 @@ def parse_capec(path: Path, revoked: dict[str, str] | None = None) -> GraphBatch
             if tid and tid not in seen:
                 seen.add(tid)
                 batch.edges.append(
-                    EdgeRow("MAPS_TO", ("AttackPattern", uid), ("Technique", tid), "capec")
+                    EdgeRow(
+                        "MAPS_TO", ("AttackPattern", uid), ("Technique", tid), "capec"
+                    )
                 )
     return batch
 

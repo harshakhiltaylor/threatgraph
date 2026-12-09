@@ -39,9 +39,7 @@ def fake_llm_extraction(make_fake_llm):
 
 def test_merge_dedupes():
     e = ExtractedEntity(name="APT 29", type="ThreatActor", description="d")
-    m = merge_extractions(
-        _ex([e]), _ex([e.model_copy(update={"name": "apt29"})])
-    )
+    m = merge_extractions(_ex([e]), _ex([e.model_copy(update={"name": "apt29"})]))
     assert len(m.entities) == 1
 
 
@@ -53,8 +51,11 @@ def test_merge_first_wins():
 
 def test_filter_ungrounded():
     r_ok = ExtractedRelation(
-        source="APT29", type="EXPLOITS", target="CVE-2023-42793",
-        evidence="APT29 exploited CVE-2023-42793", confidence="high",
+        source="APT29",
+        type="EXPLOITS",
+        target="CVE-2023-42793",
+        evidence="APT29 exploited CVE-2023-42793",
+        confidence="high",
     )
     r_bad = r_ok.model_copy(update={"evidence": "invented text"})
     ents = [_ent("APT29"), _ent("CVE-2023-42793", "Vulnerability")]
@@ -67,8 +68,11 @@ def test_filter_ungrounded():
 
 def test_filter_drops_unknown_endpoint():
     r = ExtractedRelation(
-        source="APT29", type="USES", target="Mimikatz",
-        evidence="APT29 used Mimikatz", confidence="high",
+        source="APT29",
+        type="USES",
+        target="Mimikatz",
+        evidence="APT29 used Mimikatz",
+        confidence="high",
     )
     out = filter_ungrounded(_ex([_ent("APT29")], [r]), "APT29 used Mimikatz")
     assert out.relations == []
@@ -86,22 +90,31 @@ def test_filter_drops_long_evidence():
 
 
 def test_filter_behavior_grounding():
-    good = ExtractedBehavior(actor_or_software="APT29", behavior="b", evidence="USED   PowerShell")
+    good = ExtractedBehavior(
+        actor_or_software="APT29", behavior="b", evidence="USED   PowerShell"
+    )
     bad = good.model_copy(update={"evidence": "made up"})
     out = filter_ungrounded(_ex(behaviors=[good, bad]), "APT29 used PowerShell.")
     assert out.behaviors == [good]
 
 
 def test_extract_with_gleaning(fake_llm_extraction, chunk_fixture, settings):
-    res = extract_chunks(fake_llm_extraction, [(chunk_fixture, "t")], settings, gleaning_passes=1)
-    assert len(res[chunk_fixture.uid].entities) == 2 and len(fake_llm_extraction.calls) == 2
+    res = extract_chunks(
+        fake_llm_extraction, [(chunk_fixture, "t")], settings, gleaning_passes=1
+    )
+    assert (
+        len(res[chunk_fixture.uid].entities) == 2
+        and len(fake_llm_extraction.calls) == 2
+    )
     glean_user = fake_llm_extraction.calls[1]["user"]
     assert GLEAN_USER_TEMPLATE.split("{")[0] in glean_user
     assert "APT29" in glean_user
 
 
 def test_no_gleaning_by_default(fake_llm_extraction, chunk_fixture, settings):
-    extract_chunks(fake_llm_extraction, [(chunk_fixture, "t")], settings, gleaning_passes=0)
+    extract_chunks(
+        fake_llm_extraction, [(chunk_fixture, "t")], settings, gleaning_passes=0
+    )
     assert len(fake_llm_extraction.calls) == 1
 
 
@@ -139,7 +152,9 @@ def test_system_prompt_size_and_rules():
 
 
 def _rel(src, typ, tgt, ev):
-    return ExtractedRelation(source=src, type=typ, target=tgt, evidence=ev, confidence="high")
+    return ExtractedRelation(
+        source=src, type=typ, target=tgt, evidence=ev, confidence="high"
+    )
 
 
 def test_055a_shape_regression():
@@ -151,7 +166,9 @@ def test_055a_shape_regression():
     rels = [
         _rel("cyber actors", "USES", "Mimikatz", "Cyber actors exploited weaknesses"),
         _rel("APT29", "USES", "Mimikatz", "APT29 used Mimikatz on hosts"),
-        _rel("APT29", "EXPLOITS", "CVE-2023-42793", "exploited CVE-2023-42793 in servers"),
+        _rel(
+            "APT29", "EXPLOITS", "CVE-2023-42793", "exploited CVE-2023-42793 in servers"
+        ),
     ]
     st = ExtractionStats()
     out = filter_ungrounded(_ex(ents, rels), text, st)
@@ -171,7 +188,12 @@ def test_repair_only_when_in_chunk_and_typed():
         _ex(
             ents,
             [
-                _rel("APT29", "EXPLOITS", "CVE-2020-0001", "APT29 exploited CVE-2023-42793"),
+                _rel(
+                    "APT29",
+                    "EXPLOITS",
+                    "CVE-2020-0001",
+                    "APT29 exploited CVE-2023-42793",
+                ),
                 _rel("APT29", "USES", "Mimikatz", "used Mimikatz"),
             ],
         ),
@@ -193,7 +215,9 @@ def test_generic_endpoint_never_repaired():
 def test_unicode_grounding():
     text = "APT29\u2019s \u201cloader\u201d \u2014 a dropper\u2026 was found."
     b = ExtractedBehavior(
-        actor_or_software="APT29", behavior="b", evidence="APT29's \"loader\" - a dropper... was"
+        actor_or_software="APT29",
+        behavior="b",
+        evidence='APT29\'s "loader" - a dropper... was',
     )
     assert filter_ungrounded(_ex(behaviors=[b]), text).behaviors == [b]
 
@@ -232,9 +256,27 @@ def test_prompt_endpoint_rule_and_size():
 
 @pytest.mark.parametrize(
     "name",
-    ["CISA", "the CISA red team", "FBI", "NSA", "MS-ISAC", "EI-ISAC", "NCSC-NZ", "ASD's ACSC",
-     "CERT/CC", "JPCERT/CC", "U.S. Government", "the authoring agencies", "partner agencies",
-     "federal agencies", "The authoring organizations", "blue team", "NIS", "ASD", "the FBI"],
+    [
+        "CISA",
+        "the CISA red team",
+        "FBI",
+        "NSA",
+        "MS-ISAC",
+        "EI-ISAC",
+        "NCSC-NZ",
+        "ASD's ACSC",
+        "CERT/CC",
+        "JPCERT/CC",
+        "U.S. Government",
+        "the authoring agencies",
+        "partner agencies",
+        "federal agencies",
+        "The authoring organizations",
+        "blue team",
+        "NIS",
+        "ASD",
+        "the FBI",
+    ],
 )
 def test_is_defender_true(name):
     from src.extract.extractor import is_defender
@@ -244,8 +286,18 @@ def test_is_defender_true(name):
 
 @pytest.mark.parametrize(
     "name",
-    ["APT29", "Cozy Bear", "Lazarus Group", "Volt Typhoon", "NISOS", "Sandworm Team", "CL0P",
-     "ASD Group Alpha", "NIS Botnet", "CSE Loader"],
+    [
+        "APT29",
+        "Cozy Bear",
+        "Lazarus Group",
+        "Volt Typhoon",
+        "NISOS",
+        "Sandworm Team",
+        "CL0P",
+        "ASD Group Alpha",
+        "NIS Botnet",
+        "CSE Loader",
+    ],
 )
 def test_is_defender_false(name):
     from src.extract.extractor import is_defender
@@ -257,20 +309,35 @@ def test_filter_drops_defender_actors_relations_behaviors():
     text = "CISA red team compromised the domain. APT29 targets the energy sector."
     ex = ChunkExtraction(
         entities=[
-            ExtractedEntity(name="CISA red team", type="ThreatActor", description="assessors"),
+            ExtractedEntity(
+                name="CISA red team", type="ThreatActor", description="assessors"
+            ),
             ExtractedEntity(name="NCSC-NZ", type="Campaign", description=""),
             ExtractedEntity(name="APT29", type="ThreatActor", description=""),
             ExtractedEntity(name="energy", type="Sector", description=""),
         ],
         relations=[
-            ExtractedRelation(source="CISA red team", type="TARGETS", target="energy",
-                              evidence="CISA red team compromised the domain", confidence="high"),
-            ExtractedRelation(source="APT29", type="TARGETS", target="energy",
-                              evidence="APT29 targets the energy sector", confidence="high"),
+            ExtractedRelation(
+                source="CISA red team",
+                type="TARGETS",
+                target="energy",
+                evidence="CISA red team compromised the domain",
+                confidence="high",
+            ),
+            ExtractedRelation(
+                source="APT29",
+                type="TARGETS",
+                target="energy",
+                evidence="APT29 targets the energy sector",
+                confidence="high",
+            ),
         ],
         behaviors=[
-            ExtractedBehavior(actor_or_software="CISA red team", behavior="compromised the domain",
-                              evidence="compromised the domain"),
+            ExtractedBehavior(
+                actor_or_software="CISA red team",
+                behavior="compromised the domain",
+                evidence="compromised the domain",
+            ),
         ],
     )
     st = ExtractionStats()
@@ -290,18 +357,28 @@ def test_defender_filter_is_typed():
             ExtractedEntity(name="Red Team Tools", type="Tool", description="kit"),
         ],
         relations=[
-            ExtractedRelation(source="ASD Group Alpha", type="USES", target="Red Team Tools",
-                              evidence="ASD Group Alpha deployed Red Team Tools", confidence="high"),
+            ExtractedRelation(
+                source="ASD Group Alpha",
+                type="USES",
+                target="Red Team Tools",
+                evidence="ASD Group Alpha deployed Red Team Tools",
+                confidence="high",
+            ),
         ],
         behaviors=[
-            ExtractedBehavior(actor_or_software="Red Team Tools", behavior="deployed",
-                              evidence="deployed Red Team Tools"),
+            ExtractedBehavior(
+                actor_or_software="Red Team Tools",
+                behavior="deployed",
+                evidence="deployed Red Team Tools",
+            ),
         ],
     )
     st = ExtractionStats()
     out = filter_ungrounded(ex, text, st)
     assert [e.name for e in out.entities] == ["ASD Group Alpha", "Red Team Tools"]
-    assert [(r.source, r.target) for r in out.relations] == [("ASD Group Alpha", "Red Team Tools")]
+    assert [(r.source, r.target) for r in out.relations] == [
+        ("ASD Group Alpha", "Red Team Tools")
+    ]
     assert [b.actor_or_software for b in out.behaviors] == ["Red Team Tools"]
     assert st.dropped_defender == 1  # only the ThreatActor "ASD"
 
@@ -310,9 +387,15 @@ def test_defender_never_repaired_as_attribution_target():
     text = "Operation X was attributed to CISA analysts."
     ex = ChunkExtraction(
         entities=[ExtractedEntity(name="Operation X", type="Campaign", description="")],
-        relations=[ExtractedRelation(source="Operation X", type="ATTRIBUTED_TO", target="CISA",
-                                     evidence="Operation X was attributed to CISA",
-                                     confidence="low")],
+        relations=[
+            ExtractedRelation(
+                source="Operation X",
+                type="ATTRIBUTED_TO",
+                target="CISA",
+                evidence="Operation X was attributed to CISA",
+                confidence="low",
+            )
+        ],
         behaviors=[],
     )
     st = ExtractionStats()

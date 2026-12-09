@@ -44,11 +44,15 @@ def _refuse_cloud(settings: Settings) -> None:
     for f in MODEL_FIELDS:
         m = getattr(settings, f)
         if is_cloud_model(m):
-            raise RuntimeError(f"{f}={m!r} is a cloud model; cloud models are not allowed (zero-cost rule)")
+            raise RuntimeError(
+                f"{f}={m!r} is a cloud model; cloud models are not allowed (zero-cost rule)"
+            )
 
 
 def _vector_dim(db: GraphDB) -> int | None:
-    rows = db.run("SHOW INDEXES YIELD name, options WHERE name = 'chunk_emb' RETURN options")
+    rows = db.run(
+        "SHOW INDEXES YIELD name, options WHERE name = 'chunk_emb' RETURN options"
+    )
     if not rows:
         return None
     return int(rows[0]["options"]["indexConfig"]["vector.dimensions"])
@@ -92,7 +96,9 @@ class ThreatGraphService:
                     llm = fake_service_llm()
                 else:
                     ensure_model(settings)
-                    llm = OllamaLLM(settings, settings.data_dir / "cache" / "llm.sqlite")
+                    llm = OllamaLLM(
+                        settings, settings.data_dir / "cache" / "llm.sqlite"
+                    )
             self.llm = llm
             if embedder is None:
                 if fake:
@@ -106,7 +112,13 @@ class ThreatGraphService:
             )
             self.revoked = load_revoked(settings)
             self.retriever = Retriever(
-                self.db, self.llm, self.embedder, self.reranker, self.resolver, settings, self.revoked
+                self.db,
+                self.llm,
+                self.embedder,
+                self.reranker,
+                self.resolver,
+                settings,
+                self.revoked,
             )
         except BaseException:
             self.close()

@@ -20,7 +20,9 @@ class GraphDB:
         with self._driver.session() as session:
             return [r.data() for r in session.run(query, **params)]
 
-    def run_read(self, query: str, timeout_s: float = 10.0, **params: Any) -> list[dict]:
+    def run_read(
+        self, query: str, timeout_s: float = 10.0, **params: Any
+    ) -> list[dict]:
         with self._driver.session(default_access_mode=READ_ACCESS) as session:
             result = session.run(Query(query, timeout=timeout_s), **params)
             return [r.data() for r in result]

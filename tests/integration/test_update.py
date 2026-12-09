@@ -37,7 +37,9 @@ def update_env(db, small_graph, db_settings, tmp_path):
     c:0:1 (size 5, has Product kev:acme:widget as member) <- c:1:1 (parent);
     c:0:2 (size 3, untouched) <- c:1:2; c:0:3 is size 2 (below min_size)."""
     s = db_settings.model_copy(update={"data_dir": tmp_path / "data"})
-    edge = "{sources: ['derived'], authoritative: true, confidence: 1.0, support_count: 1}"
+    edge = (
+        "{sources: ['derived'], authoritative: true, confidence: 1.0, support_count: 1}"
+    )
     db.run("MATCH (c:Community {uid:'c:0:1'}) SET c.stale = false")
     db.run(f"CREATE (:Product {{uid: '{NEW_PRODUCT}', name: 'Acme Widget'}})")
     db.run(
@@ -55,8 +57,13 @@ def update_env(db, small_graph, db_settings, tmp_path):
             f"MATCH (p:Community {{uid:'{parent}'}}), (c:Community {{uid:'{child}'}}) "
             f"CREATE (p)-[:PARENT_OF {edge}]->(c)"
         )
-    for uid, comm in (("T1078", "c:0:2"), ("T1133", "c:0:2"), ("G0002", "c:0:2"),
-                      ("T1486", "c:0:3"), ("S0154", "c:0:3")):
+    for uid, comm in (
+        ("T1078", "c:0:2"),
+        ("T1133", "c:0:2"),
+        ("G0002", "c:0:2"),
+        ("T1486", "c:0:3"),
+        ("S0154", "c:0:3"),
+    ):
         db.run(
             f"MATCH (m {{uid:'{uid}'}}), (c:Community {{uid:'{comm}'}}) "
             f"CREATE (m)-[:IN_COMMUNITY {edge}]->(c)"
@@ -77,8 +84,12 @@ def update_env(db, small_graph, db_settings, tmp_path):
 
 
 def _titles(db):
-    return {r["uid"]: (r["title"], r["stale"]) for r in db.run(
-        "MATCH (c:Community) RETURN c.uid AS uid, c.title AS title, c.stale AS stale")}
+    return {
+        r["uid"]: (r["title"], r["stale"])
+        for r in db.run(
+            "MATCH (c:Community) RETURN c.uid AS uid, c.title AS title, c.stale AS stale"
+        )
+    }
 
 
 def test_update_only_touches_new(db, update_env):
@@ -140,26 +151,45 @@ def test_new_docs_only(db, update_env):
     p = {**paths, "advisories": adv}
     st = run_update(s, db, fake_update_llm(), HashEmbedder(32), offline_paths=p)
     assert st.new_docs == 1
-    assert db.run("MATCH (d:Document {uid:'doc:AA25-001A'}) RETURN count(d) AS n")[0]["n"] == 1
-    assert db.run("MATCH (:Document {uid:'doc:AA25-001A'})-[:HAS_CHUNK]->(c) RETURN count(c) AS n")[0]["n"] > 0
+    assert (
+        db.run("MATCH (d:Document {uid:'doc:AA25-001A'}) RETURN count(d) AS n")[0]["n"]
+        == 1
+    )
+    assert (
+        db.run(
+            "MATCH (:Document {uid:'doc:AA25-001A'})-[:HAS_CHUNK]->(c) RETURN count(c) AS n"
+        )[0]["n"]
+        > 0
+    )
     again = run_update(s, db, fake_update_llm(), HashEmbedder(32), offline_paths=p)
     assert again.new_docs == 0 and again.new_kev == 0
-    assert db.run("MATCH (d:Document) RETURN count(d) AS n")[0]["n"] == 2  # small_graph's + new
+    assert (
+        db.run("MATCH (d:Document) RETURN count(d) AS n")[0]["n"] == 2
+    )  # small_graph's + new
 
 
 def test_no_advisories_key_never_discovers(db, update_env, monkeypatch):
     from src.corpus import cisa
 
-    monkeypatch.setattr(cisa, "discover_advisories", lambda *a, **k: pytest.fail("network"))
+    monkeypatch.setattr(
+        cisa, "discover_advisories", lambda *a, **k: pytest.fail("network")
+    )
     s, paths, _ = update_env
-    assert run_update(s, db, fake_update_llm(), HashEmbedder(32), offline_paths=paths).new_docs == 0
+    assert (
+        run_update(
+            s, db, fake_update_llm(), HashEmbedder(32), offline_paths=paths
+        ).new_docs
+        == 0
+    )
 
 
 def test_epss_same_day_idempotent(db, update_env):
     s, paths, _ = update_env
     run_update(s, db, fake_update_llm(), HashEmbedder(32), offline_paths=paths)
-    q = ("MATCH (v:Vulnerability {uid:'CVE-2024-3400'}) "
-         "RETURN v.epss AS e, v.epss_date AS d")
+    q = (
+        "MATCH (v:Vulnerability {uid:'CVE-2024-3400'}) "
+        "RETURN v.epss AS e, v.epss_date AS d"
+    )
     first = db.run(q)[0]
     n = db.run("MATCH (v:Vulnerability) RETURN count(v) AS n")[0]["n"]
     run_update(s, db, fake_update_llm(), HashEmbedder(32), offline_paths=paths)
@@ -186,7 +216,12 @@ def test_cli_update_fake(db, update_env, monkeypatch):
     res = CliRunner().invoke(cli.app, ["update", "--fake", "--offline-dir", str(d)])
     assert res.exit_code == 0, res.output
     assert "new_kev" in res.output
-    assert db.run("MATCH (v:Vulnerability {uid:$u}) RETURN count(v) AS n", u=NEW_CVE)[0]["n"] == 1
+    assert (
+        db.run("MATCH (v:Vulnerability {uid:$u}) RETURN count(v) AS n", u=NEW_CVE)[0][
+            "n"
+        ]
+        == 1
+    )
 
 
 def test_failed_run_edges_flagged_and_regenerated_next_run(db, update_env, monkeypatch):
@@ -241,7 +276,9 @@ def test_unextracted_existing_doc_is_retried(db, update_env, monkeypatch):
     assert again.retried_docs == 0 and len(seen) == 1
     # mark_done=False (--fake): nothing is retried
     db.run("MATCH (d:Document) SET d.extracted_at = null")
-    fake = run_update(s, db, fake_update_llm(), HashEmbedder(32), offline_paths=paths, mark_done=False)
+    fake = run_update(
+        s, db, fake_update_llm(), HashEmbedder(32), offline_paths=paths, mark_done=False
+    )
     assert fake.retried_docs == 0 and len(seen) == 1
 
 
@@ -251,7 +288,11 @@ def test_online_discovery_uses_created_documents(db, update_env, monkeypatch):
 
     s, paths, _tmp = update_env
     good, bad = f"{cisa.BASE}/aa25-002a", f"{cisa.BASE}/aa25-003a"
-    monkeypatch.setattr(cisa, "discover_advisories", lambda *a, **k: [good, bad, f"{cisa.BASE}/aa24-193a"])
+    monkeypatch.setattr(
+        cisa,
+        "discover_advisories",
+        lambda *a, **k: [good, bad, f"{cisa.BASE}/aa24-193a"],
+    )
 
     def fetch(url, settings):
         if url == bad:

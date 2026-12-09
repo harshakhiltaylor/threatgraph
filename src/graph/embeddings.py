@@ -58,8 +58,12 @@ def embedding_text(label: str, props: dict) -> str:
     """Text to embed for a node. Technique procedures arrive as the injected
     ``_procedures`` prop (they live on USES edges; ``embed_nodes`` reads them)."""
     if label == "Technique":
-        procs = [p for p in (_s(x) for x in props.get("_procedures") or []) if p][:_PROCEDURES]
-        return _join([_s(props.get("name")), _s(props.get("description"))[:_DESC_CAP], *procs])
+        procs = [p for p in (_s(x) for x in props.get("_procedures") or []) if p][
+            :_PROCEDURES
+        ]
+        return _join(
+            [_s(props.get("name")), _s(props.get("description"))[:_DESC_CAP], *procs]
+        )
     if label in ("ThreatActor", "Software"):
         return _join(
             [
@@ -71,7 +75,11 @@ def embedding_text(label: str, props: dict) -> str:
         )
     if label == "Vulnerability":
         return _join(
-            [_s(props.get("uid")), _s(props.get("kev_name")), _s(props.get("description"))]
+            [
+                _s(props.get("uid")),
+                _s(props.get("kev_name")),
+                _s(props.get("description")),
+            ]
         )
     if label == "Chunk":
         return _s(props.get("text"))

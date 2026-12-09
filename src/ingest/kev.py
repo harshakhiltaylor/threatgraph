@@ -66,7 +66,12 @@ def parse_kev(path: Path) -> GraphBatch:
             if cwe:
                 add_node("Weakness", cwe, {})
                 batch.edges.append(
-                    EdgeRow("HAS_WEAKNESS", ("Vulnerability", cve), ("Weakness", cwe), SOURCE)
+                    EdgeRow(
+                        "HAS_WEAKNESS",
+                        ("Vulnerability", cve),
+                        ("Weakness", cwe),
+                        SOURCE,
+                    )
                 )
     return batch
 
@@ -89,7 +94,11 @@ def resolve_kev_products(kev_batch: GraphBatch, cve_batch: GraphBatch) -> GraphB
         if n.label == "Product" and n.uid.startswith("cpe:"):
             cpe_names[n.uid] = n.props.get("name", "")
     for e in cve_batch.edges:
-        if e.type == "AFFECTS" and e.dst[0] == "Product" and e.dst[1].startswith("cpe:"):
+        if (
+            e.type == "AFFECTS"
+            and e.dst[0] == "Product"
+            and e.dst[1].startswith("cpe:")
+        ):
             lst = cpe_by_cve.setdefault(e.src[1], [])
             if e.dst[1] not in lst:
                 lst.append(e.dst[1])
@@ -110,7 +119,9 @@ def resolve_kev_products(kev_batch: GraphBatch, cve_batch: GraphBatch) -> GraphB
                 if key not in seen_edges:
                     seen_edges.add(key)
                     out.edges.append(
-                        EdgeRow("AFFECTS", e.src, ("Product", cpe), SOURCE, dict(e.props))
+                        EdgeRow(
+                            "AFFECTS", e.src, ("Product", cpe), SOURCE, dict(e.props)
+                        )
                     )
         else:
             if e.type == "AFFECTS" and e.dst[1] in kev_products:

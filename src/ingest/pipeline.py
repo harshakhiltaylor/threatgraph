@@ -79,7 +79,9 @@ def offline_paths_from_dir(directory: Path) -> dict[str, Path]:
         if (directory / name).is_file():
             out[key] = directory / name
         else:
-            log.warning("offline dir %s has no %s; stage %r skipped", directory, name, key)
+            log.warning(
+                "offline dir %s has no %s; stage %r skipped", directory, name, key
+            )
     out["cve"] = directory
     return out
 
@@ -87,7 +89,10 @@ def offline_paths_from_dir(directory: Path) -> dict[str, Path]:
 def reference_nodes() -> GraphBatch:
     """Every SECTORS entry as a Sector and every pycountry country as a Country."""
     nodes = [NodeRow("Sector", f"sector:{k}", {"name": v}) for k, v in SECTORS.items()]
-    nodes += [NodeRow("Country", f"country:{c.alpha_2}", {"name": c.name}) for c in pycountry.countries]
+    nodes += [
+        NodeRow("Country", f"country:{c.alpha_2}", {"name": c.name})
+        for c in pycountry.countries
+    ]
     return GraphBatch(nodes, [])
 
 
@@ -96,7 +101,9 @@ def seed_reference_nodes(db: GraphDB) -> dict[str, int]:
     return load_batch(db, reference_nodes())
 
 
-def _source(name: str, settings: Settings, offline: dict[str, Path] | None) -> Path | None:
+def _source(
+    name: str, settings: Settings, offline: dict[str, Path] | None
+) -> Path | None:
     if offline is not None:
         path = offline.get(name)
         if path is None:
@@ -108,11 +115,15 @@ def _source(name: str, settings: Settings, offline: dict[str, Path] | None) -> P
         return download_source(name, settings)
     # Cached files are named from the SOURCES URL; the ATT&CK name carries its version,
     # so a cache of another version (or a stale URL) is not reused.
-    expected = Path(urlparse(SOURCES[name].format(version=settings.attack_version)).path).name
+    expected = Path(
+        urlparse(SOURCES[name].format(version=settings.attack_version)).path
+    ).name
     return path if path.name == expected else download_source(name, settings)
 
 
-def _cve_paths(ids: list[str], settings: Settings, offline: dict[str, Path] | None) -> dict[str, Path]:
+def _cve_paths(
+    ids: list[str], settings: Settings, offline: dict[str, Path] | None
+) -> dict[str, Path]:
     if offline is None:
         return fetch_cve_records(ids, settings)
     directory = offline.get("cve")
@@ -132,7 +143,10 @@ cve_paths = _cve_paths
 
 
 def _tally(
-    counts: dict[str, int], nodes: dict[str, set[str]], batch: GraphBatch, loaded: dict[str, int]
+    counts: dict[str, int],
+    nodes: dict[str, set[str]],
+    batch: GraphBatch,
+    loaded: dict[str, int],
 ) -> None:
     """Record distinct node uids per label and add written relationship counts."""
     for n in batch.nodes:
@@ -158,7 +172,9 @@ def run_ingest(
     apply_schema(db, settings.embed_dim)
     seed = reference_nodes()
     load(seed)
-    log.info("seeded %d sectors, %d countries", len(SECTORS), len(seed.nodes) - len(SECTORS))
+    log.info(
+        "seeded %d sectors, %d countries", len(SECTORS), len(seed.nodes) - len(SECTORS)
+    )
 
     stages: list[GraphBatch] = []
 
@@ -188,7 +204,9 @@ def run_ingest(
     # 5. CVE records for KEV CVEs, then KEV product resolution
     kev_ids = sorted({n.uid for n in kev.nodes if n.label == "Vulnerability"})
     paths = _cve_paths(kev_ids, settings, offline)
-    cve, cve_failed = parse_cve_records({cid: paths[cid] for cid in kev_ids if cid in paths})
+    cve, cve_failed = parse_cve_records(
+        {cid: paths[cid] for cid in kev_ids if cid in paths}
+    )
     log.info(
         "cve records: %d of %d KEV CVEs (%d unparseable); %s",
         len(paths),
@@ -230,10 +248,17 @@ def run_ingest(
     load(nodes)
     edges = GraphBatch([], [e for b in stages for e in b.edges])
     load(edges)
-    log.info("backbone loaded: %d node rows, %d edge rows", len(nodes.nodes), len(edges.edges))
+    log.info(
+        "backbone loaded: %d node rows, %d edge rows",
+        len(nodes.nodes),
+        len(edges.edges),
+    )
 
     # 9. EPSS for every Vulnerability in the graph
-    vulns = [r["uid"] for r in db.run("MATCH (v:Vulnerability) RETURN v.uid AS uid ORDER BY uid")]
+    vulns = [
+        r["uid"]
+        for r in db.run("MATCH (v:Vulnerability) RETURN v.uid AS uid ORDER BY uid")
+    ]
     epss_path = None
     if offline is not None:
         epss_path = offline.get("epss")
@@ -267,7 +292,9 @@ def run_ingest(
             w = csv.DictWriter(f, fieldnames=list(rows[0]))
             w.writeheader()
             w.writerows(rows)
-        log.info("inventory: %d assets over %d products -> %s", len(rows), len(products), out)
+        log.info(
+            "inventory: %d assets over %d products -> %s", len(rows), len(products), out
+        )
     else:
         log.warning("no products in graph; inventory skipped")
 

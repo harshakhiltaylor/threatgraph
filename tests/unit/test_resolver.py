@@ -11,7 +11,9 @@ from src.llm import FakeLLM, LLMFailure
 
 def _index() -> AliasIndex:
     idx = AliasIndex()
-    idx.add("ThreatActor", "G0016", "APT29", ["Cozy Bear", "Midnight Blizzard", "The Dukes"])
+    idx.add(
+        "ThreatActor", "G0016", "APT29", ["Cozy Bear", "Midnight Blizzard", "The Dukes"]
+    )
     idx.add("ThreatActor", "G0032", "Lazarus Group", ["Hidden Cobra"])
     idx.add("ThreatActor", "ta:dual-a", "Dual Name", ["Shared Alias"])
     idx.add("ThreatActor", "ta:dual-b", "Other Dual", ["Shared Alias"])
@@ -86,7 +88,10 @@ def test_sector_country(resolver_with_index):
     )
     r = resolver_with_index.resolve("zzz unknown", "Sector")
     assert (r.uid, r.method) == ("sector:other", "fixed")
-    assert resolver_with_index.resolve("People's Republic of China", "Country").uid == "country:CN"
+    assert (
+        resolver_with_index.resolve("People's Republic of China", "Country").uid
+        == "country:CN"
+    )
     assert resolver_with_index.resolve("Iranian", "Country").uid == "country:IR"
     assert resolver_with_index.resolve("Iran", "Country").method == "fixed"
     assert resolver_with_index.resolve("state", "Country") is None
@@ -95,8 +100,12 @@ def test_sector_country(resolver_with_index):
 def test_new_entity(resolver_with_index):
     r = resolver_with_index.resolve("Totally New Group", "ThreatActor")
     assert (r.uid, r.method) == ("ta:totally-new-group", "new")
-    assert resolver_with_index.resolve("Brand Loader", "Malware").uid == "sw:brand-loader"
-    assert resolver_with_index.resolve("Op Newthing", "Campaign").uid == "camp:op-newthing"
+    assert (
+        resolver_with_index.resolve("Brand Loader", "Malware").uid == "sw:brand-loader"
+    )
+    assert (
+        resolver_with_index.resolve("Op Newthing", "Campaign").uid == "camp:op-newthing"
+    )
 
 
 def test_product_new_and_campaign_skip_embedding(monkeypatch):
@@ -121,7 +130,10 @@ def test_vulnerability(resolver_with_index):
     r = resolver_with_index.resolve("CVE-2023-99999", "Vulnerability")
     assert (r.uid, r.method, r.label) == ("CVE-2023-99999", "new", "Vulnerability")
     # no substring bug: 12345 is not 1234
-    assert resolver_with_index.resolve("CVE-2023-12345", "Vulnerability").uid == "CVE-2023-12345"
+    assert (
+        resolver_with_index.resolve("CVE-2023-12345", "Vulnerability").uid
+        == "CVE-2023-12345"
+    )
     assert resolver_with_index.resolve("a remote code bug", "Vulnerability") is None
     assert resolver_with_index.resolve("CVE-2023-1234", "Tool").method != "id"
 
@@ -161,7 +173,9 @@ def test_embedding_single_and_multi(monkeypatch):
     r = res.resolve("Something Else", "ThreatActor")
     assert (r.uid, r.method, round(r.score, 2)) == ("G0016", "embedding", 0.98)
     assert llm.calls == []
-    monkeypatch.setattr(R, "vector_query", lambda *a: [("G0016", 0.99), ("G0032", 0.96)])
+    monkeypatch.setattr(
+        R, "vector_query", lambda *a: [("G0016", 0.99), ("G0032", 0.96)]
+    )
     r = res.resolve("Another Else", "ThreatActor")
     assert (r.uid, r.method) == ("G0032", "llm")
 
@@ -236,7 +250,10 @@ def test_country_exact_first_and_uk(resolver_with_index):
 
 
 def test_multiple_cves_ambiguous(resolver_with_index):
-    assert resolver_with_index.resolve("CVE-2023-1234 and CVE-2023-9999", "Vulnerability") is None
+    assert (
+        resolver_with_index.resolve("CVE-2023-1234 and CVE-2023-9999", "Vulnerability")
+        is None
+    )
 
 
 def test_adjudication_prompt_delimits_untrusted(monkeypatch):

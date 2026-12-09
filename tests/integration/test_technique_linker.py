@@ -15,16 +15,33 @@ from src.schema import apply_schema
 pytestmark = pytest.mark.integration
 
 TECHS = {
-    "T1190": ("Exploit Public-Facing Application", "Adversaries exploit a weakness in an internet-facing web application."),
-    "T1566.001": ("Spearphishing Attachment", "Adversaries send spearphishing emails with a malicious attachment."),
-    "T1059.001": ("PowerShell", "Adversaries abuse PowerShell commands and scripts for execution."),
-    "T1003.001": ("LSASS Memory", "Adversaries dump credentials from LSASS process memory."),
-    "T1486": ("Data Encrypted for Impact", "Adversaries encrypt data on target systems to interrupt availability."),
+    "T1190": (
+        "Exploit Public-Facing Application",
+        "Adversaries exploit a weakness in an internet-facing web application.",
+    ),
+    "T1566.001": (
+        "Spearphishing Attachment",
+        "Adversaries send spearphishing emails with a malicious attachment.",
+    ),
+    "T1059.001": (
+        "PowerShell",
+        "Adversaries abuse PowerShell commands and scripts for execution.",
+    ),
+    "T1003.001": (
+        "LSASS Memory",
+        "Adversaries dump credentials from LSASS process memory.",
+    ),
+    "T1486": (
+        "Data Encrypted for Impact",
+        "Adversaries encrypt data on target systems to interrupt availability.",
+    ),
 }
 
 
 def beh(text="exploited a public-facing web application", evidence="..."):
-    return ExtractedBehavior(actor_or_software="APT29", behavior=text, evidence=evidence)
+    return ExtractedBehavior(
+        actor_or_software="APT29", behavior=text, evidence=evidence
+    )
 
 
 def make_linker(db, settings, llm, k=20):
@@ -34,7 +51,10 @@ def make_linker(db, settings, llm, k=20):
 @pytest.fixture
 def loaded(db):
     apply_schema(db, 32)
-    rows = [NodeRow("Technique", uid, {"name": n, "description": d}) for uid, (n, d) in TECHS.items()]
+    rows = [
+        NodeRow("Technique", uid, {"name": n, "description": d})
+        for uid, (n, d) in TECHS.items()
+    ]
     load_batch(db, GraphBatch(rows, []))
     embed_nodes(db, HashEmbedder(32), ["Technique"])
     return db
@@ -43,7 +63,11 @@ def loaded(db):
 @pytest.fixture
 def linker_fixture(loaded, settings):
     decision = LinkDecision(
-        items=[LinkItem(index=0, technique_ids=["T1190", "T0000"], rationale="public web app")]
+        items=[
+            LinkItem(
+                index=0, technique_ids=["T1190", "T0000"], rationale="public web app"
+            )
+        ]
     )
     return make_linker(loaded, settings, FakeLLM({"LinkDecision": decision}))
 
@@ -55,7 +79,9 @@ def test_link_drops_non_candidates(db, linker_fixture):
 
 
 def test_regex_id_first(db, linker_fixture):
-    assert linker_fixture.candidates("used T1566.001 spearphishing")[0].uid == "T1566.001"
+    assert (
+        linker_fixture.candidates("used T1566.001 spearphishing")[0].uid == "T1566.001"
+    )
 
 
 def test_unknown_regex_id_dropped(db, linker_fixture):
@@ -75,7 +101,10 @@ def test_score_is_true_cosine(loaded, settings):
     linker = make_linker(loaded, settings, FakeLLM({}))
     text = "spearphishing emails with malicious attachment"
     q = HashEmbedder(32).embed([text])[0]
-    stored = {r["uid"]: np.array(r["e"]) for r in loaded.run("MATCH (t:Technique) RETURN t.uid AS uid, t.embedding AS e")}
+    stored = {
+        r["uid"]: np.array(r["e"])
+        for r in loaded.run("MATCH (t:Technique) RETURN t.uid AS uid, t.embedding AS e")
+    }
     cands = linker.candidates(text)
     assert len(cands) == 5
     for c in cands:
@@ -88,7 +117,9 @@ def test_score_is_true_cosine(loaded, settings):
 
 def test_batching_23_behaviours_3_calls(loaded, settings):
     llm = FakeLLM(lambda s, u, schema: LinkDecision(items=[]))
-    out = make_linker(loaded, settings, llm).link([beh(f"behaviour {i}") for i in range(23)])
+    out = make_linker(loaded, settings, llm).link(
+        [beh(f"behaviour {i}") for i in range(23)]
+    )
     assert len(llm.calls) == 3
     assert {c["role"] for c in llm.calls} == {"extract"}
     assert [u["user"].count("<behavior ") for u in llm.calls] == [10, 10, 3]
@@ -122,10 +153,14 @@ def test_out_of_range_index_ignored_and_missing_item_empty(loaded, settings):
         items=[
             LinkItem(index=5, technique_ids=["T1190"], rationale="bad"),
             LinkItem(index=-1, technique_ids=["T1190"], rationale="bad"),
-            LinkItem(index=1, technique_ids=["t1486", "T1486", "T1190"], rationale="ok"),
+            LinkItem(
+                index=1, technique_ids=["t1486", "T1486", "T1190"], rationale="ok"
+            ),
         ]
     )
-    out = make_linker(loaded, settings, FakeLLM({"LinkDecision": dec})).link([beh(), beh("x")])
+    out = make_linker(loaded, settings, FakeLLM({"LinkDecision": dec})).link(
+        [beh(), beh("x")]
+    )
     assert out[0].technique_uids == [] and out[0].rationale == ""
     assert out[1].technique_uids == ["T1486", "T1190"] and out[1].rationale == "ok"
 
@@ -153,7 +188,11 @@ def test_injection_text_is_delimited(loaded, settings):
 
 def test_echo_realigns_shifted_index(loaded, settings):
     dec = LinkDecision(
-        items=[LinkItem(index=0, behavior="second thing", technique_ids=["T1486"], rationale="r")]
+        items=[
+            LinkItem(
+                index=0, behavior="second thing", technique_ids=["T1486"], rationale="r"
+            )
+        ]
     )
     out = make_linker(loaded, settings, FakeLLM({"LinkDecision": dec})).link(
         [beh("first thing"), beh("second thing")]
@@ -205,12 +244,16 @@ def test_max_tokens_and_role(loaded, settings):
             seen.update(kw)
             return super().structured(**kw)
 
-    make_linker(loaded, settings, Spy({"LinkDecision": LinkDecision(items=[])})).link([beh()])
+    make_linker(loaded, settings, Spy({"LinkDecision": LinkDecision(items=[])})).link(
+        [beh()]
+    )
     assert seen["max_tokens"] == tl.LINK_MAX_TOKENS == 2048
 
 
 def test_id_in_graph_but_outside_topk_dropped(loaded, settings):
-    linker = make_linker(loaded, settings, _decide(LinkItem(index=0, technique_ids=list(TECHS))), k=2)
+    linker = make_linker(
+        loaded, settings, _decide(LinkItem(index=0, technique_ids=list(TECHS))), k=2
+    )
     out = linker.link([beh("zzz")])
     cands = {c.uid for c in linker.candidates("zzz " + "...")}
     assert len(cands) == 2
@@ -222,7 +265,9 @@ def test_candidate_for_a_only_dropped_for_b(loaded, settings):
         LinkItem(index=0, technique_ids=[]),
         LinkItem(index=1, technique_ids=["T1486", "T1190"]),
     )
-    out = make_linker(loaded, settings, dec, k=1).link([beh("T1486 a", ""), beh("T1190 b", "")])
+    out = make_linker(loaded, settings, dec, k=1).link(
+        [beh("T1486 a", ""), beh("T1190 b", "")]
+    )
     assert out[1].technique_uids == ["T1190"]
 
 
@@ -233,14 +278,24 @@ def test_echo_empty_uses_index(loaded, settings):
 
 
 def test_echo_case_and_whitespace_insensitive(loaded, settings):
-    dec = _decide(LinkItem(index=0, behavior="  SECOND   Thing", technique_ids=["T1486"]))
-    out = make_linker(loaded, settings, dec).link([beh("first thing"), beh("second thing")])
+    dec = _decide(
+        LinkItem(index=0, behavior="  SECOND   Thing", technique_ids=["T1486"])
+    )
+    out = make_linker(loaded, settings, dec).link(
+        [beh("first thing"), beh("second thing")]
+    )
     assert [o.technique_uids for o in out] == [[], ["T1486"]]
 
 
 def test_echo_paraphrase_falls_back_to_index(loaded, settings):
-    dec = _decide(LinkItem(index=0, behavior="the first behaviour, reworded", technique_ids=["T1486"]))
-    out = make_linker(loaded, settings, dec).link([beh("first thing"), beh("second thing")])
+    dec = _decide(
+        LinkItem(
+            index=0, behavior="the first behaviour, reworded", technique_ids=["T1486"]
+        )
+    )
+    out = make_linker(loaded, settings, dec).link(
+        [beh("first thing"), beh("second thing")]
+    )
     assert [o.technique_uids for o in out] == [["T1486"], []]
 
 
@@ -252,7 +307,9 @@ def test_duplicate_behaviour_texts_use_index(loaded, settings):
 
 def test_unique_echo_beats_conflicting_index(loaded, settings):
     dec = _decide(LinkItem(index=0, behavior="second thing", technique_ids=["T1486"]))
-    out = make_linker(loaded, settings, dec).link([beh("first thing"), beh("second thing")])
+    out = make_linker(loaded, settings, dec).link(
+        [beh("first thing"), beh("second thing")]
+    )
     assert out[1].technique_uids == ["T1486"]
 
 

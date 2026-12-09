@@ -63,6 +63,8 @@ def is_transport_failure(f: LLMFailure) -> bool:
     if f.reason == "timeout":
         return True
     return f.reason == "http_error" and not _CLIENT_ERROR.match(f.detail or "")
+
+
 EVAL_FILE = "extraction_eval.json"
 EVAL_FILE_FAKE = "extraction_eval_fake.json"  # smoke runs never touch the real file
 NEW_NODE_EMBED_LABELS = ["ThreatActor", "Software"]
@@ -104,11 +106,16 @@ def _doc_id(doc_uid: str) -> str:
     return doc_uid.removeprefix("doc:")
 
 
-def _load_gold(settings: Settings, docs: list[dict]) -> tuple[dict[str, set], dict[str, set]]:
+def _load_gold(
+    settings: Settings, docs: list[dict]
+) -> tuple[dict[str, set], dict[str, set]]:
     """``(gold, literal)`` keyed by doc uid. Gold comes from ``gold_techniques.json`` (revoked
     IDs remapped), else from the Document nodes; ``literal`` from ``gold_text_ids.json``."""
     processed = settings.data_dir / "processed"
-    gold_path, text_path = processed / "gold_techniques.json", processed / "gold_text_ids.json"
+    gold_path, text_path = (
+        processed / "gold_techniques.json",
+        processed / "gold_text_ids.json",
+    )
     if gold_path.exists():
         raw = json.loads(gold_path.read_text(encoding="utf-8"))
         gold = {f"doc:{k}": set(v) for k, v in raw.items()}
@@ -141,7 +148,9 @@ def _fmt_s(seconds: float) -> str:
 
 
 def _write_describes(db: GraphDB, doc_uid: str) -> None:
-    counts = {(r["label"], r["uid"]): r["c"] for r in db.run(_MENTION_COUNTS_Q, doc=doc_uid)}
+    counts = {
+        (r["label"], r["uid"]): r["c"] for r in db.run(_MENTION_COUNTS_Q, doc=doc_uid)
+    }
     db.run("MATCH (:Document {uid: $doc})-[r:DESCRIBES]->() DELETE r", doc=doc_uid)
     best = pick_describes(counts)
     if best is not None:
@@ -163,11 +172,14 @@ def check_embedder_dim(db: GraphDB, embedder: Embedder) -> None:
     dim = getattr(embedder, "dim", None)
     if dim is None:
         return
-    rows = db.run("SHOW INDEXES YIELD name, type, options WHERE type = 'VECTOR' RETURN name, options")
+    rows = db.run(
+        "SHOW INDEXES YIELD name, type, options WHERE type = 'VECTOR' RETURN name, options"
+    )
     bad = {
         r["name"]: d
         for r in rows
-        if (d := (r["options"] or {}).get("indexConfig", {}).get("vector.dimensions")) is not None
+        if (d := (r["options"] or {}).get("indexConfig", {}).get("vector.dimensions"))
+        is not None
         and int(d) != int(dim)
     }
     if bad:
@@ -252,7 +264,9 @@ def _by_label(pairs) -> dict[str, list]:
     return out
 
 
-def clear_document_llm(db: GraphDB, doc_uid: str, chunk_uids: list[str]) -> set[tuple[str, str]]:
+def clear_document_llm(
+    db: GraphDB, doc_uid: str, chunk_uids: list[str]
+) -> set[tuple[str, str]]:
     """Remove the LLM contribution of a document before it is rewritten.
 
     Its chunk uids are stripped from the evidence of every llm edge (support_count
@@ -263,9 +277,12 @@ def clear_document_llm(db: GraphDB, doc_uid: str, chunk_uids: list[str]) -> set[
     the rewrite is stamped leaves it to be retried by a plain resume. Returns the extracted
     nodes that were endpoints, to be checked for orphans after the rewrite."""
     cands = {
-        (r["label"], r["uid"]) for r in db.run(_CLEAR_EDGES_Q, doc=doc_uid, chunks=chunk_uids)
+        (r["label"], r["uid"])
+        for r in db.run(_CLEAR_EDGES_Q, doc=doc_uid, chunks=chunk_uids)
     }
-    rows = db.run("MATCH (d:Document {uid: $doc}) RETURN d.llm_descriptions AS e", doc=doc_uid)
+    rows = db.run(
+        "MATCH (d:Document {uid: $doc}) RETURN d.llm_descriptions AS e", doc=doc_uid
+    )
     prev = (rows[0]["e"] if rows else None) or []
     if prev:
         shared = {r["e"] for r in db.run(_OTHER_DESC_Q, doc=doc_uid, entries=prev)}
@@ -274,7 +291,9 @@ def clear_document_llm(db: GraphDB, doc_uid: str, chunk_uids: list[str]) -> set[
             if e not in shared:
                 label, uid, d = json.loads(e)
                 descs.setdefault((label, uid), []).append(d)
-        grouped = _by_label((lab, {"uid": uid, "descs": ds}) for (lab, uid), ds in descs.items())
+        grouped = _by_label(
+            (lab, {"uid": uid, "descs": ds}) for (lab, uid), ds in descs.items()
+        )
         for label, part in grouped.items():
             db.run(_REMOVE_DESC_Q.format(label=label), rows=part)
     return cands
@@ -284,7 +303,9 @@ def delete_orphans(db: GraphDB, cands: set[tuple[str, str]]) -> set[tuple[str, s
     """Delete extracted nodes among ``cands`` that have no relationship left."""
     gone: set[tuple[str, str]] = set()
     for label, uids in _by_label(sorted(cands)).items():
-        gone.update((label, r["uid"]) for r in db.run(_ORPHANS_Q.format(label=label), uids=uids))
+        gone.update(
+            (label, r["uid"]) for r in db.run(_ORPHANS_Q.format(label=label), uids=uids)
+        )
     return gone
 
 
@@ -314,7 +335,11 @@ def evaluate(
             continue
         llm_set, regex_set = set(r["llm"] or []), set(r["regex"] or [])
         nonlit = g - literal.get(r["uid"], set())
-        preds = {"combined": llm_set | regex_set, "regex_only": regex_set, "llm_only": llm_set}
+        preds = {
+            "combined": llm_set | regex_set,
+            "regex_only": regex_set,
+            "llm_only": llm_set,
+        }
         entry: dict = {"gold": len(g), "gold_nonliteral": len(nonlit)}
         for v, pred in preds.items():
             p = set_prf(pred, g)
@@ -328,10 +353,15 @@ def evaluate(
     for v in VARIANTS:
         t = totals[v]
         micro[v] = _prf_dict(
-            prf_from_counts(t["tp"], t["fp"], t["fn"]), t["nl_tp"] / t["nl"] if t["nl"] else None
+            prf_from_counts(t["tp"], t["fp"], t["fn"]),
+            t["nl_tp"] / t["nl"] if t["nl"] else None,
         )
         entries = [e[v] for e in per_doc.values()]
-        nls = [e["recall_nonliteral"] for e in entries if e["recall_nonliteral"] is not None]
+        nls = [
+            e["recall_nonliteral"]
+            for e in entries
+            if e["recall_nonliteral"] is not None
+        ]
 
         def mean(xs: list[float]) -> float | None:
             return sum(xs) / len(xs) if xs else None
@@ -445,15 +475,23 @@ def run_extraction(
         for r in db.run("MATCH (t:Technique) RETURN t.name AS name")
         if (k := normalize_name(r["name"] or ""))
     )
-    deleted: set[tuple[str, str]] = set()  # extracted nodes deleted as orphans in this run
+    deleted: set[tuple[str, str]] = (
+        set()
+    )  # extracted nodes deleted as orphans in this run
 
     def exists(label: str, uid: str) -> bool:
         return index.has(label, uid) and (label, uid) not in deleted
 
     def resolve(name: str, typ: str, description: str) -> Resolution | None:
         res = resolver.resolve(name, typ, description)
-        if res is not None and res.method not in ("new", "fixed") and (res.label, res.uid) in deleted:
-            return Resolution(res.uid, res.label, "new", 0.0)  # recreate it with its name
+        if (
+            res is not None
+            and res.method not in ("new", "fixed")
+            and (res.label, res.uid) in deleted
+        ):
+            return Resolution(
+                res.uid, res.label, "new", 0.0
+            )  # recreate it with its name
         return res
 
     done = consecutive = 0
@@ -490,14 +528,20 @@ def run_extraction(
                     _fmt_s(avg * (st.chunks_total - done)),
                 )  # fmt: skip
 
-        behaviors = [b for c in todo if c.uid in results for b in results[c.uid].behaviors]
+        behaviors = [
+            b for c in todo if c.uid in results for b in results[c.uid].behaviors
+        ]
         t0, calls0 = time.perf_counter(), _calls(llm)
         linked_all = linker.link(behaviors)
         st.link_seconds += time.perf_counter() - t0
         st.link_calls += _calls(llm) - calls0
         st.behaviors += len(behaviors)
         if len(linked_all) != len(behaviors):
-            log.error("linker returned %d items for %d behaviours", len(linked_all), len(behaviors))
+            log.error(
+                "linker returned %d items for %d behaviours",
+                len(linked_all),
+                len(behaviors),
+            )
             linked_all = [LinkedBehavior(b, [], "length_mismatch") for b in behaviors]
 
         batch, predicted, i = GraphBatch(), set(), 0
@@ -510,7 +554,13 @@ def run_extraction(
             predicted.update(t for lb in linked for t in lb.technique_uids)
             batch.extend(
                 extraction_batch(
-                    c, ex, resolve, linked, stats=st, technique_names=tech_names, exists=exists
+                    c,
+                    ex,
+                    resolve,
+                    linked,
+                    stats=st,
+                    technique_names=tech_names,
+                    exists=exists,
                 )
             )
         chunk_uids = [c.uid for c in chunks[d["uid"]]]
@@ -522,7 +572,9 @@ def run_extraction(
                 deleted.discard((n.label, n.uid))
                 if not index.has(n.label, n.uid):
                     index.add(n.label, n.uid, n.props.get("name", ""))
-        if not mark_done:  # smoke run: leave counts, DESCRIBES, stamp and records untouched
+        if (
+            not mark_done
+        ):  # smoke run: leave counts, DESCRIBES, stamp and records untouched
             st.docs += 1
             continue
         db.run(_RECOUNT_Q, chunks=chunk_uids)
@@ -540,11 +592,17 @@ def run_extraction(
             ts=datetime.now(UTC).isoformat(timespec="seconds"),
         )
         if failed:
-            log.warning("%s: %d chunk(s) failed; not stamped, retried next run", d["uid"], len(failed))
+            log.warning(
+                "%s: %d chunk(s) failed; not stamped, retried next run",
+                d["uid"],
+                len(failed),
+            )
         st.docs += 1
 
     embed_nodes(db, embedder, NEW_NODE_EMBED_LABELS, only_missing=True)
-    if mark_done:  # real writes invalidate the PPR snapshot; a smoke run wrote nothing real
+    if (
+        mark_done
+    ):  # real writes invalidate the PPR snapshot; a smoke run wrote nothing real
         drop_projection(db)
     st.seconds = time.perf_counter() - t_start
     log.info("extraction done: %s", st.summary())

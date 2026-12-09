@@ -1,13 +1,30 @@
 from src.ids import ID_PATTERNS, all_ids, extract_ids, id_kind
 
-KINDS = {"cve", "technique", "tactic", "group", "software", "mitigation", "campaign", "cwe", "capec"}
+KINDS = {
+    "cve",
+    "technique",
+    "tactic",
+    "group",
+    "software",
+    "mitigation",
+    "campaign",
+    "cwe",
+    "capec",
+}
 
 
 def test_extract_mixed():
     t = "APT29 (G0016) exploited cve-2023-42793 via T1190 and T1566.001; see CWE-77, CAPEC-88, M1032, S0154, C0024, TA0001."
     ids = extract_ids(t)
-    assert ids["cve"] == {"CVE-2023-42793"} and ids["technique"] == {"T1190", "T1566.001"}
-    assert ids["group"] == {"G0016"} and ids["cwe"] == {"CWE-77"} and ids["tactic"] == {"TA0001"}
+    assert ids["cve"] == {"CVE-2023-42793"} and ids["technique"] == {
+        "T1190",
+        "T1566.001",
+    }
+    assert (
+        ids["group"] == {"G0016"}
+        and ids["cwe"] == {"CWE-77"}
+        and ids["tactic"] == {"TA0001"}
+    )
 
 
 def test_no_false_positive():

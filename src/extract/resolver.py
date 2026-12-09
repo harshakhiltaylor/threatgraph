@@ -90,7 +90,9 @@ class AliasIndex:
         self._info: dict[tuple[str, str], tuple[str, list[str]]] = {}
         self._fuzzy_cache: dict[str, tuple[list[str], list[str]]] = {}
 
-    def add(self, label: str, uid: str, name: str = "", aliases: Iterable[str] = ()) -> None:
+    def add(
+        self, label: str, uid: str, name: str = "", aliases: Iterable[str] = ()
+    ) -> None:
         aliases = [a for a in aliases if isinstance(a, str) and a.strip()]
         self._info[(label, uid)] = (name or "", aliases)
         self._fuzzy_cache.pop(label, None)
@@ -176,7 +178,9 @@ _SECTOR_KEYWORDS: list[tuple[str, str]] = [
     ("education", r"education\w*|universit\w+|schools?|academi\w+|research|students?"),
 ]  # fmt: skip
 _SECTOR_RES = [(k, re.compile(rf"\b(?:{p})\b")) for k, p in _SECTOR_KEYWORDS]
-_SECTOR_BY_SLUG = {slug(k): k for k in SECTORS} | {slug(v): k for k, v in SECTORS.items()}
+_SECTOR_BY_SLUG = {slug(k): k for k in SECTORS} | {
+    slug(v): k for k, v in SECTORS.items()
+}
 
 
 def resolve_sector(name: str) -> str:
@@ -220,7 +224,8 @@ _COUNTRY_STOP = frozenset(
 
 def _word_in(needle: str, hay: str) -> bool:
     return (
-        re.search(rf"(?<![a-z0-9]){re.escape(needle.lower())}(?![a-z0-9])", hay.lower()) is not None
+        re.search(rf"(?<![a-z0-9]){re.escape(needle.lower())}(?![a-z0-9])", hay.lower())
+        is not None
     )
 
 
@@ -244,7 +249,11 @@ def resolve_country(name: str) -> str | None:
     except LookupError:
         return None
     # search_fuzzy is loose ("state" -> US); accept only a hit naming the query as whole words
-    attrs = ("name", "common_name") if " " not in n else ("name", "official_name", "common_name")
+    attrs = (
+        ("name", "common_name")
+        if " " not in n
+        else ("name", "official_name", "common_name")
+    )
     for c in found:
         names = [getattr(c, a, "") for a in attrs]
         if any(_word_in(n, x) for x in names if x):
@@ -277,7 +286,14 @@ _ADJ_SYSTEM = (
 
 class EntityResolver:
     def __init__(
-        self, db, embedder, llm, settings, alias_index: AliasIndex, *, use_vector: bool = True
+        self,
+        db,
+        embedder,
+        llm,
+        settings,
+        alias_index: AliasIndex,
+        *,
+        use_vector: bool = True,
     ) -> None:
         # use_vector=False disables the embedding step and LLM adjudication (exact, id and
         # fuzzy matching only); the alias-recovery eval needs it because node embeddings
@@ -344,7 +360,9 @@ class EntityResolver:
         if len(cands) > 1:
             if not self.use_vector:
                 return self._new(name, label)
-            return self._adjudicate(name, type, description, label, [(c, 1.0) for c in cands])
+            return self._adjudicate(
+                name, type, description, label, [(c, 1.0) for c in cands]
+            )
 
         # 4. fuzzy
         if len(norm) >= FUZZY_MIN_LEN:
@@ -391,7 +409,9 @@ class EntityResolver:
         lines = []
         for uid, _s in cands:
             nm, als = self.index.info(label, uid)
-            lines.append(f"- uid: {uid} | name: {nm} | aliases: {', '.join(als[:_ALIAS_SHOWN])}")
+            lines.append(
+                f"- uid: {uid} | name: {nm} | aliases: {', '.join(als[:_ALIAS_SHOWN])}"
+            )
         user = (
             f"<entity>\nname: {name}\ntype: {type}\ndescription: {description}\n</entity>\n"
             "<candidates>\n" + "\n".join(lines) + "\n</candidates>"

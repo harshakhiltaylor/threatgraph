@@ -145,7 +145,9 @@ def _org_kev_recent_factory(k: int) -> Callable[[GraphDB, date], list[_Row]]:
             "AND v.kev_date_added IS NOT NULL RETURN toString(v.kev_date_added) AS d ORDER BY d"
         )
         out: list[_Row] = []
-        for d in _quantile_dates([date.fromisoformat(r["d"][:10]) for r in all_dates], k):
+        for d in _quantile_dates(
+            [date.fromisoformat(r["d"][:10]) for r in all_dates], k
+        ):
             rows = db.run(
                 "MATCH (v:Vulnerability)-[r1:AFFECTS]->(p:Product)<-[r2:RUNS]-(a:Asset) "
                 "WHERE coalesce(v.in_kev, false) AND v.kev_date_added IS NOT NULL "
@@ -229,7 +231,11 @@ _UNANSWERABLE = [
     ("actor", "What techniques does the Purple Llama Collective use?", None),
     ("scope", "What is the capital of France?", None),
     ("id", "What weakness (CWE) underlies CVE-1999-99999?", "CVE-1999-99999"),
-    ("actor", "Which sectors does the threat group Crimson Walrus Syndicate target?", None),
+    (
+        "actor",
+        "Which sectors does the threat group Crimson Walrus Syndicate target?",
+        None,
+    ),
     ("scope", "Who won the 2018 FIFA World Cup?", None),
     ("id", "Which mitigations apply to technique T0000?", "T0000"),
 ]
@@ -281,7 +287,12 @@ def generate_template_questions(
     """Graph-derived QA items, deterministic for a given graph and seed. Templates with an
     empty gold set are skipped, except ``unanswerable``."""
     templates: list[tuple[str, str, bool, Callable[[GraphDB, date], list[_Row]]]] = [
-        ("actor_techniques_mitigated", "COVERAGE_GAP", False, _actor_techniques_mitigated),
+        (
+            "actor_techniques_mitigated",
+            "COVERAGE_GAP",
+            False,
+            _actor_techniques_mitigated,
+        ),
         ("kev_ransomware_vendor", "AGGREGATE", False, _kev_ransomware_vendor),
         ("cve_weakness", "ID_LOOKUP", False, _cve_weakness),
         ("cve_enables", "ID_LOOKUP", False, _cve_enables),

@@ -24,9 +24,7 @@ def is_cloud_model(name: str | None) -> bool:
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(
-        env_prefix="TG_", env_file=".env", extra="ignore"
-    )
+    model_config = SettingsConfigDict(env_prefix="TG_", env_file=".env", extra="ignore")
 
     neo4j_uri: str = "bolt://localhost:7687"
     neo4j_user: str = "neo4j"

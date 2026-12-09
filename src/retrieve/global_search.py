@@ -99,7 +99,9 @@ def _pick(rows: list[dict], level: int | None, years: list[int] | None) -> list[
         counts: dict[int, int] = {}
         for r in rows:
             counts[r["level"] or 0] = counts.get(r["level"] or 0, 0) + 1
-        level = max((lv for lv, n in counts.items() if n >= _LEVEL_MIN_REPORTS), default=0)
+        level = max(
+            (lv for lv, n in counts.items() if n >= _LEVEL_MIN_REPORTS), default=0
+        )
     rows = [r for r in rows if (r["level"] or 0) == level]
     if years:
         want = set(years)
@@ -114,7 +116,12 @@ def _pack(reports: list[_Report], budget: int) -> list[list[_Report]]:
     for rep in reports:
         cost = est_tokens(rep.line) + 1
         if cost > budget:
-            log.warning("report %s exceeds batch budget (%d > %d); truncated", rep.uid, cost, budget)
+            log.warning(
+                "report %s exceeds batch budget (%d > %d); truncated",
+                rep.uid,
+                cost,
+                budget,
+            )
             if cur:
                 batches.append(cur)
                 cur, used = [], 0
@@ -177,7 +184,9 @@ def global_search(
         )
         for i, b in enumerate(batches)
     ]
-    results = llm.map_structured(items, schema=MapOutput, role="answer", max_tokens=MAP_MAX_TOKENS)
+    results = llm.map_structured(
+        items, schema=MapOutput, role="answer", max_tokens=MAP_MAX_TOKENS
+    )
 
     points: list[Point] = []
     for i, b in enumerate(batches):
@@ -194,7 +203,11 @@ def global_search(
             score = min(max(mp.score, 0), 100)
             if score == 0:
                 continue
-            cited = [c for c in dict.fromkeys(mp.cited_ids) if c in uids or c in entity_to_uids]
+            cited = [
+                c
+                for c in dict.fromkeys(mp.cited_ids)
+                if c in uids or c in entity_to_uids
+            ]
             cited_uids = [u for u in uids if u in cited]
             for c in cited:
                 for u in entity_to_uids.get(c, []):

@@ -38,13 +38,17 @@ from src.llm import FakeLLM, OllamaLLM, ensure_model
 from src.schema import LABELS, REL_TYPES, apply_schema
 from src.update import fake_update_llm, offline_update_paths, run_update
 
-app = typer.Typer(no_args_is_help=True, help="ThreatGraph: GraphRAG over cyber threat intelligence.")
+app = typer.Typer(
+    no_args_is_help=True, help="ThreatGraph: GraphRAG over cyber threat intelligence."
+)
 console = Console()
 
 
 @app.callback()
 def _main(
-    verbose: Annotated[bool, typer.Option("--verbose", "-v", help="Debug logging.")] = False,
+    verbose: Annotated[
+        bool, typer.Option("--verbose", "-v", help="Debug logging.")
+    ] = False,
 ) -> None:
     logging.basicConfig(
         level=logging.DEBUG if verbose else logging.INFO,
@@ -73,7 +77,9 @@ def init_db() -> None:
 
 @app.command()
 def download(
-    force: Annotated[bool, typer.Option("--force", help="Re-download today's snapshot.")] = False,
+    force: Annotated[
+        bool, typer.Option("--force", help="Re-download today's snapshot.")
+    ] = False,
 ) -> None:
     """Download every bulk source into data/raw/<source>/<date>/."""
     s = get_settings()
@@ -92,7 +98,8 @@ _OFFLINE_HELP = (
 @app.command()
 def ingest(
     offline_dir: Annotated[
-        Path | None, typer.Option("--offline-dir", exists=True, file_okay=False, help=_OFFLINE_HELP)
+        Path | None,
+        typer.Option("--offline-dir", exists=True, file_okay=False, help=_OFFLINE_HELP),
     ] = None,
 ) -> None:
     """Build the backbone graph (ATT&CK, MISP, KEV, CVE, CWE, CAPEC, CTID, EPSS, inventory)."""
@@ -111,7 +118,10 @@ def ingest(
 @app.command()
 def corpus(
     max_n: Annotated[
-        int | None, typer.Option("--max", help="Max advisories (default: settings.max_advisories).")
+        int | None,
+        typer.Option(
+            "--max", help="Max advisories (default: settings.max_advisories)."
+        ),
     ] = None,
     fake_embed: Annotated[
         bool,
@@ -141,7 +151,9 @@ def corpus(
 
 
 def _vector_dim(db: GraphDB, index: str) -> int | None:
-    rows = db.run("SHOW INDEXES YIELD name, options WHERE name = $n RETURN options", n=index)
+    rows = db.run(
+        "SHOW INDEXES YIELD name, options WHERE name = $n RETURN options", n=index
+    )
     if not rows:
         return None
     return int(rows[0]["options"]["indexConfig"]["vector.dimensions"])
@@ -197,13 +209,22 @@ def enrich(
 
 @app.command()
 def ask(
-    question: Annotated[str, typer.Argument(help="Question to ask the knowledge graph.")],
-    as_json: Annotated[bool, typer.Option("--json", help="Print the full result as JSON.")] = False,
+    question: Annotated[
+        str, typer.Argument(help="Question to ask the knowledge graph.")
+    ],
+    as_json: Annotated[
+        bool, typer.Option("--json", help="Print the full result as JSON.")
+    ] = False,
     show_context: Annotated[
-        bool, typer.Option("--show-context", help="Print the rendered retrieval context.")
+        bool,
+        typer.Option("--show-context", help="Print the rendered retrieval context."),
     ] = False,
     fake: Annotated[
-        bool, typer.Option("--fake", help="Offline smoke test: FakeLLM, hash embedder, overlap reranker.")
+        bool,
+        typer.Option(
+            "--fake",
+            help="Offline smoke test: FakeLLM, hash embedder, overlap reranker.",
+        ),
     ] = False,
 ) -> None:
     """Answer a question with citations from the graph."""
@@ -244,7 +265,9 @@ def ask(
     console.print(a.text, markup=False)
     console.print(f"citations: {', '.join(a.citations) or '-'}", markup=False)
     if a.invalid_citations:
-        console.print(f"removed invalid citations: {', '.join(a.invalid_citations)}", markup=False)
+        console.print(
+            f"removed invalid citations: {', '.join(a.invalid_citations)}", markup=False
+        )
     console.print(f"route: {r.route}  model: {a.model}", markup=False)
     for line in r.trace:
         console.print(f"  trace: {line}", markup=False)
@@ -269,7 +292,8 @@ def update(
         ),
     ] = False,
     offline_dir: Annotated[
-        Path | None, typer.Option("--offline-dir", exists=True, file_okay=False, help=_OFFLINE_HELP)
+        Path | None,
+        typer.Option("--offline-dir", exists=True, file_okay=False, help=_OFFLINE_HELP),
     ] = None,
 ) -> None:
     """Incremental update: new KEV/CVE/EPSS, new advisories, stale community reports (no Leiden)."""
@@ -314,7 +338,9 @@ def update(
 def extract(
     limit: Annotated[
         int | None,
-        typer.Option("--limit", help="Max documents (documents with gold first, newest first)."),
+        typer.Option(
+            "--limit", help="Max documents (documents with gold first, newest first)."
+        ),
     ] = None,
     fake: Annotated[
         bool,
@@ -327,12 +353,17 @@ def extract(
         ),
     ] = False,
     redo: Annotated[
-        bool, typer.Option("--redo", help="Re-extract documents that already have extracted_at.")
+        bool,
+        typer.Option(
+            "--redo", help="Re-extract documents that already have extracted_at."
+        ),
     ] = False,
 ) -> None:
     """LLM extraction over the corpus (resumable), then write extraction_eval.json."""
     if fake and redo:
-        console.print("[red]--fake cannot be combined with --redo[/red] (it would replace real data)")
+        console.print(
+            "[red]--fake cannot be combined with --redo[/red] (it would replace real data)"
+        )
         raise typer.Exit(1)
     s = get_settings()
     if fake:
@@ -344,7 +375,9 @@ def extract(
     embedder = get_embedder(s, fake=fake)
     db = GraphDB.from_settings(s)
     try:
-        st = run_extraction(s, db, llm, embedder, limit=limit, redo=redo, mark_done=not fake)
+        st = run_extraction(
+            s, db, llm, embedder, limit=limit, redo=redo, mark_done=not fake
+        )
     except (ExtractionAborted, ValueError) as exc:
         console.print(f"[red]extraction aborted:[/red] {exc}")
         raise typer.Exit(1) from exc
@@ -369,7 +402,14 @@ def extract(
     ev_name = EVAL_FILE_FAKE if fake else EVAL_FILE
     ev = json.loads((s.data_dir / "processed" / ev_name).read_text(encoding="utf-8"))
     e = Table(title=f"Technique eval ({ev['docs_evaluated']} docs with gold)")
-    for col in ("variant", "micro P", "micro R", "micro F1", "macro F1", "recall non-literal"):
+    for col in (
+        "variant",
+        "micro P",
+        "micro R",
+        "micro F1",
+        "macro F1",
+        "recall non-literal",
+    ):
         e.add_column(col, justify="right")
 
     def f(x: float | None) -> str:
@@ -382,7 +422,11 @@ def extract(
     for v in VARIANTS:
         mi, ma = ev["micro"][v], ev["macro"][v]
         e.add_row(
-            v, f(mi["precision"]), f(mi["recall"]), f(mi["f1"]), f(ma["f1"]),
+            v,
+            f(mi["precision"]),
+            f(mi["recall"]),
+            f(mi["f1"]),
+            f(ma["f1"]),
             f(mi["recall_nonliteral"]),
         )
     console.print(e)
@@ -393,16 +437,23 @@ def extract(
 @app.command("eval")
 def eval_cmd(
     system: Annotated[
-        str, typer.Option("--system", help="Comma-separated: closed_book,vector_rag,t2c_only,full.")
+        str,
+        typer.Option(
+            "--system", help="Comma-separated: closed_book,vector_rag,t2c_only,full."
+        ),
     ] = "closed_book,vector_rag,t2c_only,full",
     suite: Annotated[
         str, typer.Option("--suite", help="Comma-separated: extraction,er,qa,global.")
     ] = "extraction,er,qa,global",
     limit: Annotated[
-        int | None, typer.Option("--limit", min=1, help="Keep the first N items (sorted by id).")
+        int | None,
+        typer.Option("--limit", min=1, help="Keep the first N items (sorted by id)."),
     ] = None,
     fake: Annotated[
-        bool, typer.Option("--fake", help="Offline: FakeLLM, hash embedder (never calls Ollama).")
+        bool,
+        typer.Option(
+            "--fake", help="Offline: FakeLLM, hash embedder (never calls Ollama)."
+        ),
     ] = False,
 ) -> None:
     """Run the evaluation suites; writes eval/results/<timestamp>/{results.jsonl,summary.md}."""
@@ -413,7 +464,9 @@ def eval_cmd(
         suites = parse_names(suite, ALL_SUITES, "suite")
     except ValueError as e:
         raise typer.BadParameter(str(e)) from e
-    run_dir = run_eval(get_settings(), systems=systems, suites=suites, limit=limit, fake=fake)
+    run_dir = run_eval(
+        get_settings(), systems=systems, suites=suites, limit=limit, fake=fake
+    )
     console.print(f"results: {run_dir}", markup=False)
     console.print((run_dir / "summary.md").read_text(encoding="utf-8"), markup=False)
 
@@ -428,7 +481,9 @@ def stats() -> None:
         for label in sorted(LABELS):  # whitelisted identifiers only
             counts[label] = db.run(f"MATCH (n:`{label}`) RETURN count(n) AS c")[0]["c"]
         for typ in sorted(REL_TYPES):
-            counts[typ] = db.run(f"MATCH ()-[r:`{typ}`]->() RETURN count(r) AS c")[0]["c"]
+            counts[typ] = db.run(f"MATCH ()-[r:`{typ}`]->() RETURN count(r) AS c")[0][
+                "c"
+            ]
     finally:
         db.close()
     console.print(_table("Graph", counts))

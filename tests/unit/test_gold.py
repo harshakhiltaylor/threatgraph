@@ -56,7 +56,11 @@ def test_handwritten_file_30_lines_10_10_10():
     lines = [ln for ln in HANDWRITTEN.read_text().splitlines() if ln.strip()]
     assert len(lines) == 30
     items = load_handwritten(HANDWRITTEN)
-    assert Counter(i.qtype for i in items) == {"PROFILE": 10, "CONNECTION": 10, "GLOBAL": 10}
+    assert Counter(i.qtype for i in items) == {
+        "PROFILE": 10,
+        "CONNECTION": 10,
+        "GLOBAL": 10,
+    }
     assert all(i.template == "handwritten" for i in items)
     assert len({i.id for i in items}) == 30
     for i in items:
@@ -81,7 +85,9 @@ def test_load_handwritten_names_bad_line(tmp_path):
 def test_technique_gold(tmp_settings):
     out = tmp_settings.data_dir / "processed"
     out.mkdir(parents=True)
-    (out / "gold_techniques.json").write_text(json.dumps({"AA1": ["T1", "T2"], "AA2": []}))
+    (out / "gold_techniques.json").write_text(
+        json.dumps({"AA1": ["T1", "T2"], "AA2": []})
+    )
     assert technique_gold(tmp_settings) == {"AA1": {"T1", "T2"}, "AA2": set()}
 
 
@@ -100,7 +106,11 @@ def _find_bundle() -> Path | None:
     try:
         common = subprocess.run(
             ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
-            cwd=root, capture_output=True, text=True, timeout=10, check=True,
+            cwd=root,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=True,
         ).stdout.strip()
         dirs.append(Path(common).parent / "data")
     except (OSError, subprocess.SubprocessError):
@@ -148,7 +158,9 @@ def test_handwritten_gold_ids_match_attack_bundle():
     """Guards hand edits: each ATT&CK gold ID exists, is live, and is the entity the question
     names (by object name or alias)."""
     if BUNDLE is None:
-        pytest.skip("no ATT&CK bundle at <repo>/data/raw/attack/*/enterprise-attack-*.json")
+        pytest.skip(
+            "no ATT&CK bundle at <repo>/data/raw/attack/*/enterprise-attack-*.json"
+        )
     objs: dict[str, list[dict]] = {}
     for o in json.loads(BUNDLE.read_text(encoding="utf-8"))["objects"]:
         for ref in o.get("external_references", []):
@@ -173,7 +185,9 @@ def test_handwritten_gold_ids_match_attack_bundle():
             if expected is None:
                 problems.append(f"{item.id}: no expected name registered for {gid}")
             elif expected not in names:
-                problems.append(f"{item.id}: {gid} is {sorted(names)}, question says {expected}")
+                problems.append(
+                    f"{item.id}: {gid} is {sorted(names)}, question says {expected}"
+                )
             elif expected not in item.question:
                 problems.append(f"{item.id}: question lacks {expected}")
     assert not problems, "\n".join(problems)

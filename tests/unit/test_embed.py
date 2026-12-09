@@ -49,7 +49,10 @@ def test_hash_embedder_deterministic_across_processes():
     for seed in ("1", "2"):
         r = subprocess.run(
             [sys.executable, "-c", code],
-            capture_output=True, text=True, check=True, env={"PYTHONHASHSEED": seed},
+            capture_output=True,
+            text=True,
+            check=True,
+            env={"PYTHONHASHSEED": seed},
             cwd=pathlib.Path(__file__).parents[2],
         )
         outs.append(json.loads(r.stdout))
@@ -58,7 +61,10 @@ def test_hash_embedder_deterministic_across_processes():
 
 
 def test_overlap_reranker():
-    assert OverlapReranker().score("ransomware rdp", ["rdp ransomware access", "dns"])[0] > 0
+    assert (
+        OverlapReranker().score("ransomware rdp", ["rdp ransomware access", "dns"])[0]
+        > 0
+    )
 
 
 def test_overlap_reranker_values():

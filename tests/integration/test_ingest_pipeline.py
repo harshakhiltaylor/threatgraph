@@ -39,11 +39,17 @@ def test_ingest_offline(db, tmp_settings, fixture_paths):
 
 def test_sectors_and_countries_seeded(db, tmp_settings, fixture_paths):
     run_ingest(tmp_settings, db, offline_paths=fixture_paths)
-    sectors = {r["u"]: r["n"] for r in db.run("MATCH (s:Sector) RETURN s.uid AS u, s.name AS n")}
+    sectors = {
+        r["u"]: r["n"]
+        for r in db.run("MATCH (s:Sector) RETURN s.uid AS u, s.name AS n")
+    }
     assert sectors == {f"sector:{k}": v for k, v in SECTORS.items()}
     n_countries = db.run("MATCH (c:Country) RETURN count(c) AS c")[0]["c"]
     assert n_countries == len(pycountry.countries)
-    assert db.run("MATCH (c:Country {uid:'country:FR'}) RETURN c.name AS n")[0]["n"] == "France"
+    assert (
+        db.run("MATCH (c:Country {uid:'country:FR'}) RETURN c.name AS n")[0]["n"]
+        == "France"
+    )
 
 
 def test_two_phase_load_keeps_cross_stage_edges(db, tmp_settings, fixture_paths):
@@ -54,15 +60,25 @@ def test_two_phase_load_keeps_cross_stage_edges(db, tmp_settings, fixture_paths)
         " RETURN r.sources AS s"
     )
     assert db.run(q)[0]["s"] == ["cwe"]
-    assert db.run(
-        "MATCH (:AttackPattern {uid:'CAPEC-88'})-[r:MAPS_TO]->(:Technique {uid:'T1190'}) RETURN count(r) AS c"
-    )[0]["c"] == 1
-    assert db.run(
-        "MATCH (:Vulnerability {uid:'CVE-2024-3400'})-[r:ENABLES]->(:Technique {uid:'T1190'})"
-        " RETURN r.mapping_type AS m"
-    )[0]["m"] == "exploitation_technique"
+    assert (
+        db.run(
+            "MATCH (:AttackPattern {uid:'CAPEC-88'})-[r:MAPS_TO]->(:Technique {uid:'T1190'}) RETURN count(r) AS c"
+        )[0]["c"]
+        == 1
+    )
+    assert (
+        db.run(
+            "MATCH (:Vulnerability {uid:'CVE-2024-3400'})-[r:ENABLES]->(:Technique {uid:'T1190'})"
+            " RETURN r.mapping_type AS m"
+        )[0]["m"]
+        == "exploitation_technique"
+    )
     # counts report edges actually written: the other CTID rows target CVEs not in the graph
-    assert counts["ENABLES"] == db.run("MATCH ()-[r:ENABLES]->() RETURN count(r) AS c")[0]["c"] == 1
+    assert (
+        counts["ENABLES"]
+        == db.run("MATCH ()-[r:ENABLES]->() RETURN count(r) AS c")[0]["c"]
+        == 1
+    )
     assert counts["EXPLOITED_BY_PATTERN"] == 1  # CAPEC-136 is not in the CAPEC fixture
     assert counts["Sector"] == len(SECTORS)
 
@@ -86,28 +102,44 @@ def test_kev_products_resolved_and_merged(db, tmp_settings, fixture_paths):
 
 def test_epss_only_scores_known_vulnerabilities(db, tmp_settings, fixture_paths):
     run_ingest(tmp_settings, db, offline_paths=fixture_paths)
-    assert db.run("MATCH (v:Vulnerability {uid:'CVE-2024-3400'}) RETURN v.epss AS e")[0]["e"] == 0.99999
+    assert (
+        db.run("MATCH (v:Vulnerability {uid:'CVE-2024-3400'}) RETURN v.epss AS e")[0][
+            "e"
+        ]
+        == 0.99999
+    )
     assert not db.run("MATCH (v:Vulnerability {uid:'CVE-2021-44228'}) RETURN v")
 
 
 def test_inventory_written(db, tmp_settings, fixture_paths):
     run_ingest(tmp_settings, db, offline_paths=fixture_paths)
-    assert db.run("MATCH (a:Asset) WHERE a.synthetic = true RETURN count(a) AS c")[0]["c"] == 60
+    assert (
+        db.run("MATCH (a:Asset) WHERE a.synthetic = true RETURN count(a) AS c")[0]["c"]
+        == 60
+    )
     assert db.run("MATCH ()-[r:RUNS]->() RETURN count(r) AS c")[0]["c"] == 60
     path = tmp_settings.data_dir / "processed" / "inventory.csv"
     with path.open(newline="") as f:
         rows = list(csv.DictReader(f))
     assert len(rows) == 60 and {"hostname", "product_uid", "version"} <= set(rows[0])
-    revoked = json.loads((tmp_settings.data_dir / "processed" / "attack_revoked.json").read_text())
+    revoked = json.loads(
+        (tmp_settings.data_dir / "processed" / "attack_revoked.json").read_text()
+    )
     assert revoked == {"T1086": "T1059.001"}
 
 
-def test_inventory_regenerated_when_products_change(db, tmp_settings, fixture_paths, tmp_path):
+def test_inventory_regenerated_when_products_change(
+    db, tmp_settings, fixture_paths, tmp_path
+):
     run_ingest(tmp_settings, db, offline_paths=fixture_paths)
     kev = json.loads(fixture_paths["kev"].read_text())
     for i in range(5):
         kev["vulnerabilities"].append(
-            {"cveID": f"CVE-2099-000{i}", "vendorProject": f"Acme{i}", "product": f"Widget{i}"}
+            {
+                "cveID": f"CVE-2099-000{i}",
+                "vendorProject": f"Acme{i}",
+                "product": f"Widget{i}",
+            }
         )
     changed = tmp_path / "kev_changed.json"
     changed.write_text(json.dumps(kev))
@@ -117,7 +149,9 @@ def test_inventory_regenerated_when_products_change(db, tmp_settings, fixture_pa
         csv_pairs = sorted((r["hostname"], r["product_uid"]) for r in csv.DictReader(f))
     graph_pairs = sorted(
         (r["h"], r["p"])
-        for r in db.run("MATCH (a:Asset)-[:RUNS]->(p:Product) RETURN a.hostname AS h, p.uid AS p")
+        for r in db.run(
+            "MATCH (a:Asset)-[:RUNS]->(p:Product) RETURN a.hostname AS h, p.uid AS p"
+        )
     )
     assert len(csv_pairs) == 60
     assert graph_pairs == csv_pairs
@@ -127,7 +161,9 @@ def test_inventory_regenerated_when_products_change(db, tmp_settings, fixture_pa
 def test_revoked_capec_target_remapped(db, tmp_settings, fixture_paths):
     paths = {**fixture_paths, "capec": fixture_paths["cve"] / "capec_revoked.xml"}
     run_ingest(tmp_settings, db, offline_paths=paths)
-    got = db.run("MATCH (:AttackPattern {uid:'CAPEC-242'})-[r:MAPS_TO]->(t) RETURN t.uid AS t, r.sources AS s")
+    got = db.run(
+        "MATCH (:AttackPattern {uid:'CAPEC-242'})-[r:MAPS_TO]->(t) RETURN t.uid AS t, r.sources AS s"
+    )
     assert got == [{"t": "T1059.001", "s": ["capec"]}]
     assert not db.run("MATCH (t {uid:'T1086'}) RETURN t")
 

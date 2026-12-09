@@ -61,7 +61,9 @@ def _sleep(seconds: float) -> None:
 
 
 def _client() -> httpx.Client:
-    return httpx.Client(headers={"User-Agent": USER_AGENT}, timeout=60.0, follow_redirects=True)
+    return httpx.Client(
+        headers={"User-Agent": USER_AGENT}, timeout=60.0, follow_redirects=True
+    )
 
 
 def _retryable(exc: BaseException) -> bool:
@@ -131,9 +133,15 @@ def download_source(name: str, settings: Settings, *, force: bool = False) -> Pa
 
 def latest_raw(name: str, settings: Settings) -> Path:
     base = _raw_dir(settings) / name
-    dirs = sorted(d for d in base.glob("*") if d.is_dir() and _DATE_DIR.match(d.name)) if base.exists() else []
+    dirs = (
+        sorted(d for d in base.glob("*") if d.is_dir() and _DATE_DIR.match(d.name))
+        if base.exists()
+        else []
+    )
     for d in reversed(dirs):
-        files = sorted(f for f in d.iterdir() if f.is_file() and not f.name.startswith("."))
+        files = sorted(
+            f for f in d.iterdir() if f.is_file() and not f.name.startswith(".")
+        )
         if files:
             return files[0]
     raise FileNotFoundError(f"no cached download for source {name!r} under {base}")
@@ -184,7 +192,9 @@ def fetch_nvd(cve_ids: Iterable[str], settings: Settings) -> dict[str, Path]:
                     _sleep(gap)
                 fetched = True
                 try:
-                    resp = _get(client, NVD_URL, params={"cveId": cve_id}, headers=headers)
+                    resp = _get(
+                        client, NVD_URL, params={"cveId": cve_id}, headers=headers
+                    )
                 except httpx.HTTPStatusError as e:
                     if e.response.status_code == 404:
                         log.warning("NVD record not found: %s", cve_id)

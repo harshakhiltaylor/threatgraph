@@ -106,7 +106,9 @@ def parse_misp_actors(path) -> list[MispActor]:
             MispActor(
                 name=name,
                 synonyms=[str(s) for s in meta.get("synonyms", []) if str(s).strip()],
-                country=country if isinstance(country, str) and country.strip() else None,
+                country=country
+                if isinstance(country, str) and country.strip()
+                else None,
                 target_categories=list(meta.get("cfr-target-category", [])),
             )
         )
@@ -157,9 +159,17 @@ def misp_enrichment(actors: list[MispActor], attack_batch: GraphBatch) -> GraphB
 
     for a in actors:
         names = [a.name, *a.synonyms]
-        primary = index.get(normalize_name(a.name), set()) if normalize_name(a.name) else set()
+        primary = (
+            index.get(normalize_name(a.name), set())
+            if normalize_name(a.name)
+            else set()
+        )
         if len(primary) > 1:
-            log.warning("MISP actor %r primary name matches multiple groups %s; skipped", a.name, sorted(primary))
+            log.warning(
+                "MISP actor %r primary name matches multiple groups %s; skipped",
+                a.name,
+                sorted(primary),
+            )
             continue
         if primary:
             hits = primary
@@ -170,16 +180,30 @@ def misp_enrichment(actors: list[MispActor], attack_batch: GraphBatch) -> GraphB
                 if k:
                     hits |= index.get(k, set())
             if len(hits) > 1:
-                log.warning("MISP actor %r synonyms match multiple ATT&CK groups %s; skipped", a.name, sorted(hits))
+                log.warning(
+                    "MISP actor %r synonyms match multiple ATT&CK groups %s; skipped",
+                    a.name,
+                    sorted(hits),
+                )
                 continue
         if hits:
             uid = next(iter(hits))
             known = group_name[uid].lower()
             aliases = []
             for x in names:
-                other = index.get(normalize_name(x), set()) - {uid} if normalize_name(x) else set()
+                other = (
+                    index.get(normalize_name(x), set()) - {uid}
+                    if normalize_name(x)
+                    else set()
+                )
                 if other:
-                    log.warning("MISP alias %r of %r belongs to %s, not added to %s", x, a.name, sorted(other), uid)
+                    log.warning(
+                        "MISP alias %r of %r belongs to %s, not added to %s",
+                        x,
+                        a.name,
+                        sorted(other),
+                        uid,
+                    )
                 elif x.lower() != known:
                     aliases.append(x)
             out.nodes.append(NodeRow("ThreatActor", uid, {"aliases": aliases}))
@@ -188,14 +212,22 @@ def misp_enrichment(actors: list[MispActor], attack_batch: GraphBatch) -> GraphB
             if uid == "ta:":
                 continue
             out.nodes.append(
-                NodeRow("ThreatActor", uid, {"name": a.name, "aliases": list(a.synonyms), "from_misp": True})
+                NodeRow(
+                    "ThreatActor",
+                    uid,
+                    {"name": a.name, "aliases": list(a.synonyms), "from_misp": True},
+                )
             )
         src = ("ThreatActor", uid)
 
         c = _country(a.country)
         if c is not None:
             add_node("Country", f"country:{c.alpha_2}", {"name": c.name})
-            out.edges.append(EdgeRow("ORIGINATES_FROM", src, ("Country", f"country:{c.alpha_2}"), SOURCE))
+            out.edges.append(
+                EdgeRow(
+                    "ORIGINATES_FROM", src, ("Country", f"country:{c.alpha_2}"), SOURCE
+                )
+            )
         for s in _sectors(a.target_categories):
             add_node("Sector", f"sector:{s}", {"name": SECTORS[s]})
             out.edges.append(EdgeRow("TARGETS", src, ("Sector", f"sector:{s}"), SOURCE))

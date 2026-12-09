@@ -47,7 +47,10 @@ def test_service_navigator_for_techniques(small_graph_service):
     assert r.retrieval.technique_uids
     ids = [t["techniqueID"] for t in r.navigator["techniques"]]
     assert ids and ids == sorted(set(ids)) and set(ids) == r.retrieval.technique_uids
-    assert r.navigator["versions"]["attack"] == small_graph_service.settings.attack_version.split(".")[0]
+    assert (
+        r.navigator["versions"]["attack"]
+        == small_graph_service.settings.attack_version.split(".")[0]
+    )
 
 
 def test_service_navigator_none_without_techniques(small_graph_service, monkeypatch):
@@ -74,7 +77,11 @@ def test_injectable_and_context_manager(db_settings, small_graph):
     d = GraphDB.from_settings(db_settings)
     llm = FakeLLM({"answer": "x [F1]"})
     with ThreatGraphService(
-        db_settings, db=d, llm=llm, embedder=HashEmbedder(32), reranker=OverlapReranker()
+        db_settings,
+        db=d,
+        llm=llm,
+        embedder=HashEmbedder(32),
+        reranker=OverlapReranker(),
     ) as svc:
         assert svc.llm is llm
 
@@ -86,8 +93,19 @@ def test_cli_ask_json(db_settings, small_graph, tmp_path, monkeypatch):
     assert res.exit_code == 0, res.output
     out = json.loads(res.stdout[res.stdout.index("{") :])
     assert out["route"] == "EXPOSURE"
-    for k in ("text", "citations", "abstained", "invalid_citations", "model", "trace",
-              "subgraph_uids", "technique_uids", "navigator", "llm_seconds", "elapsed_ms"):
+    for k in (
+        "text",
+        "citations",
+        "abstained",
+        "invalid_citations",
+        "model",
+        "trace",
+        "subgraph_uids",
+        "technique_uids",
+        "navigator",
+        "llm_seconds",
+        "elapsed_ms",
+    ):
         assert k in out
     assert out["subgraph_uids"] == sorted(out["subgraph_uids"])
     assert out["abstained"] is False and out["text"] != ABSTAIN_TEXT
@@ -96,16 +114,22 @@ def test_cli_ask_json(db_settings, small_graph, tmp_path, monkeypatch):
 def test_cli_ask_plain_show_context(small_graph, db_settings, tmp_path, monkeypatch):
     s = db_settings.model_copy(update={"data_dir": tmp_path / "data"})
     monkeypatch.setattr(cli, "get_settings", lambda: s)
-    res = CliRunner().invoke(cli.app, ["ask", "Are we exposed?", "--fake", "--show-context"])
+    res = CliRunner().invoke(
+        cli.app, ["ask", "Are we exposed?", "--fake", "--show-context"]
+    )
     assert res.exit_code == 0, res.output
     assert "<graph>" in res.output and "## Graph facts" in res.output
     assert "route: EXPOSURE" in res.output
 
 
-def test_cli_json_show_context_and_navigator_files(small_graph, db_settings, tmp_path, monkeypatch):
+def test_cli_json_show_context_and_navigator_files(
+    small_graph, db_settings, tmp_path, monkeypatch
+):
     s = db_settings.model_copy(update={"data_dir": tmp_path / "data"})
     monkeypatch.setattr(cli, "get_settings", lambda: s)
-    res = CliRunner().invoke(cli.app, ["ask", "Are we exposed?", "--fake", "--json", "--show-context"])
+    res = CliRunner().invoke(
+        cli.app, ["ask", "Are we exposed?", "--fake", "--json", "--show-context"]
+    )
     assert res.exit_code == 0, res.output
     out = json.loads(res.stdout[res.stdout.index("{") :])
     assert "## Graph facts" in out["context"]
@@ -117,7 +141,9 @@ def test_cli_json_show_context_and_navigator_files(small_graph, db_settings, tmp
     assert out["navigator_path"] == str(fake_path)
 
 
-def test_cli_writes_navigator_last_when_real(small_graph, db_settings, tmp_path, monkeypatch):
+def test_cli_writes_navigator_last_when_real(
+    small_graph, db_settings, tmp_path, monkeypatch
+):
     s = db_settings.model_copy(update={"data_dir": tmp_path / "data"})
     monkeypatch.setattr(cli, "get_settings", lambda: s)
     import src.service as service_mod
@@ -131,7 +157,9 @@ def test_cli_writes_navigator_last_when_real(small_graph, db_settings, tmp_path,
     res = CliRunner().invoke(cli.app, ["ask", "Are we exposed?"])
     assert res.exit_code == 0, res.output
     path = tmp_path / "data" / "processed" / "navigator_last.json"
-    assert path.exists() and json.loads(path.read_text())["domain"] == "enterprise-attack"
+    assert (
+        path.exists() and json.loads(path.read_text())["domain"] == "enterprise-attack"
+    )
     assert str(path) in res.output.replace("\n", "")
 
 
@@ -143,7 +171,11 @@ def test_injected_db_and_llm_stay_open_after_close(db_settings, small_graph):
     closed = []
     llm.close = lambda: closed.append(1)
     svc = ThreatGraphService(
-        db_settings, db=d, llm=llm, embedder=HashEmbedder(32), reranker=OverlapReranker()
+        db_settings,
+        db=d,
+        llm=llm,
+        embedder=HashEmbedder(32),
+        reranker=OverlapReranker(),
     )
     svc.close()
     assert closed == []
@@ -156,7 +188,9 @@ def test_constructor_failure_closes_owned_db(db_settings, small_graph, monkeypat
 
     closed = []
     real_close = service_mod.GraphDB.close
-    monkeypatch.setattr(service_mod.GraphDB, "close", lambda self: (closed.append(1), real_close(self)))
+    monkeypatch.setattr(
+        service_mod.GraphDB, "close", lambda self: (closed.append(1), real_close(self))
+    )
 
     def boom(db):
         raise ValueError("boom")
@@ -183,7 +217,10 @@ def test_service_corrects_wrong_name_for_id(small_graph, db_settings):
         return "G0001 (Totally Wrong/SUNBURST) uses T1190 (Exploitation for Privilege Escalation) [F1]."
 
     with ThreatGraphService(
-        db_settings, llm=FakeLLM(respond), embedder=HashEmbedder(32), reranker=OverlapReranker()
+        db_settings,
+        llm=FakeLLM(respond),
+        embedder=HashEmbedder(32),
+        reranker=OverlapReranker(),
     ) as svc:
         r = svc.ask("What is G0001?")
     ctx = r.retrieval.context

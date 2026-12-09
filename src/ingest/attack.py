@@ -54,7 +54,11 @@ def _aliases(obj: dict, key: str, name: str) -> list[str]:
 
 def _props(obj: dict, label: str, ref: dict, version: str) -> dict:
     name = obj.get("name", "")
-    p: dict = {"name": name, "description": obj.get("description", ""), "stix_id": obj["id"]}
+    p: dict = {
+        "name": name,
+        "description": obj.get("description", ""),
+        "stix_id": obj["id"],
+    }
     if label == "Technique":
         p.update(
             is_subtechnique=bool(obj.get("x_mitre_is_subtechnique", False)),
@@ -91,7 +95,12 @@ def parse_attack(bundle_path: Path, version: str) -> GraphBatch:
             tactics_by_short[obj.get("x_mitre_shortname", "")] = uid
         batch.nodes.append(NodeRow(label, uid, _props(obj, label, ref, version)))
 
-    def edge(type_: str, src: tuple[str, str], dst: tuple[str, str], props: dict | None = None):
+    def edge(
+        type_: str,
+        src: tuple[str, str],
+        dst: tuple[str, str],
+        props: dict | None = None,
+    ):
         batch.edges.append(EdgeRow(type_, src, dst, SOURCE, props or {}))
 
     for obj in objects:
@@ -127,15 +136,24 @@ def parse_attack(bundle_path: Path, version: str) -> GraphBatch:
         if rtype == "USES":
             props = {
                 "procedure": obj.get("description", ""),
-                "refs": [r["url"] for r in obj.get("external_references", []) if r.get("url")],
+                "refs": [
+                    r["url"] for r in obj.get("external_references", []) if r.get("url")
+                ],
             }
         edge(rtype, src, dst, props)
         if rtype == "USES" and src[0] in EXPLOITER_LABELS and obj.get("description"):
             for cve in sorted(extract_ids(obj["description"])["cve"]):
                 exploit_cves.add(cve)
-                edge("EXPLOITS", src, ("Vulnerability", cve), {"procedure": obj["description"]})
+                edge(
+                    "EXPLOITS",
+                    src,
+                    ("Vulnerability", cve),
+                    {"procedure": obj["description"]},
+                )
 
-    batch.nodes.extend(NodeRow("Vulnerability", cve, {}) for cve in sorted(exploit_cves))
+    batch.nodes.extend(
+        NodeRow("Vulnerability", cve, {}) for cve in sorted(exploit_cves)
+    )
     return batch
 
 

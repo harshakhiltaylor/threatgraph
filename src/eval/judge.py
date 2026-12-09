@@ -18,7 +18,8 @@ from src.llm import LLM, LLMFailure
 from src.retrieve.context import neutralise as _neutralise_base
 
 _JUDGE_TAG_RE = re.compile(
-    r"</?\s*(?:question|reference|context|answer|answer_a|answer_b)\b[^>]*>", re.IGNORECASE
+    r"</?\s*(?:question|reference|context|answer|answer_a|answer_b)\b[^>]*>",
+    re.IGNORECASE,
 )
 
 
@@ -30,6 +31,7 @@ def neutralise(text: str) -> str:
         if new == text:
             return text
         text = new
+
 
 log = logging.getLogger(__name__)
 
@@ -103,12 +105,19 @@ def judge_answer(
     Judge failures give all zeros with a rationale starting ``judge failed``."""
     parts = [f"<question>\n{neutralise(question)}\n</question>"]
     if reference is not None:
-        parts.append(f"<reference>\n{neutralise(_clip(reference, _ANSWER_CHARS))}\n</reference>")
-    parts.append(f"<context>\n{neutralise(_clip(context_text, _CONTEXT_CHARS))}\n</context>")
+        parts.append(
+            f"<reference>\n{neutralise(_clip(reference, _ANSWER_CHARS))}\n</reference>"
+        )
+    parts.append(
+        f"<context>\n{neutralise(_clip(context_text, _CONTEXT_CHARS))}\n</context>"
+    )
     parts.append(f"<answer>\n{neutralise(_clip(answer, _ANSWER_CHARS))}\n</answer>")
     try:
         out = llm.structured(
-            system=_JUDGE_SYSTEM, user="\n\n".join(parts), schema=_JudgeOut, role="judge"
+            system=_JUDGE_SYSTEM,
+            user="\n\n".join(parts),
+            schema=_JudgeOut,
+            role="judge",
         )
     except (LLMFailure, ValidationError) as e:
         log.warning("judge failed: %s", e)
@@ -135,14 +144,17 @@ def _one_order(
     verdicts: dict[str, str] = {}
     failed = False
     try:
-        out = llm.structured(system=_PAIR_SYSTEM, user=user, schema=_PairOut, role="judge")
+        out = llm.structured(
+            system=_PAIR_SYSTEM, user=user, schema=_PairOut, role="judge"
+        )
         for v in out.verdicts:
             verdicts.setdefault(v.criterion.strip().lower(), v.winner)
     except (LLMFailure, ValidationError) as e:
         log.warning("pairwise judge failed: %s", e)
         failed = True
     return {
-        c: {"A": "first", "B": "second"}.get(verdicts.get(c, "tie"), "tie") for c in criteria
+        c: {"A": "first", "B": "second"}.get(verdicts.get(c, "tie"), "tie")
+        for c in criteria
     }, failed
 
 

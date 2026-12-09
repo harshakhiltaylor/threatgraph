@@ -203,7 +203,9 @@ def test_save_gold_text_ids_file(tmp_settings):
 
 
 def test_save_gold_merges_existing_docs(tmp_settings):
-    save_gold([_adv("AA24-001A", {"T1059.001"}), _adv("AA24-002A", {"T1566"})], tmp_settings)
+    save_gold(
+        [_adv("AA24-001A", {"T1059.001"}), _adv("AA24-002A", {"T1566"})], tmp_settings
+    )
     save_gold([_adv("AA24-003A", {"T1190"})], tmp_settings)
     path = tmp_settings.data_dir / "processed" / "gold_techniques.json"
     assert json.loads(path.read_text()) == {

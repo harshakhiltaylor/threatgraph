@@ -16,7 +16,12 @@ from src.graphmodel import EdgeRow, GraphBatch
 from src.ids import id_kind
 from src.ingest.cwe_capec import resolve_revoked, unmapped_ids  # noqa: F401  (unmapped_ids re-exported)
 
-MAPPING_TYPES = {"exploitation_technique", "primary_impact", "secondary_impact", "uncategorized"}
+MAPPING_TYPES = {
+    "exploitation_technique",
+    "primary_impact",
+    "secondary_impact",
+    "uncategorized",
+}
 
 
 def parse_ctid_kev(path: Path, revoked: dict[str, str]) -> GraphBatch:

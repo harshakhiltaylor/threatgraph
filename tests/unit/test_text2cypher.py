@@ -9,19 +9,24 @@ from src.retrieve.text2cypher import FORBIDDEN, CypherDraft, Text2Cypher, check_
 
 
 def syntax_err(msg="bad"):
-    return Neo4jError._hydrate_neo4j(code="Neo.ClientError.Statement.SyntaxError", message=msg)
+    return Neo4jError._hydrate_neo4j(
+        code="Neo.ClientError.Statement.SyntaxError", message=msg
+    )
 
 
 def timeout_err():
     return Neo4jError._hydrate_neo4j(
-        code="Neo.ClientError.Transaction.TransactionTimedOutClientConfiguration", message="t"
+        code="Neo.ClientError.Transaction.TransactionTimedOutClientConfiguration",
+        message="t",
     )
 
 
 @pytest.fixture
 def make_fake(make_fake_llm):
     def build(*cyphers):
-        return make_fake_llm([c if isinstance(c, Exception) else CypherDraft(cypher=c) for c in cyphers])
+        return make_fake_llm(
+            [c if isinstance(c, Exception) else CypherDraft(cypher=c) for c in cyphers]
+        )
 
     return build
 
@@ -136,7 +141,7 @@ def test_forbidden_table(make_t2c, cypher):
         "MATCH (t:Technique) WHERE t.name = 'Create Account' RETURN t",
         "MATCH (t:Technique) WHERE t.name = 'Use Alternate Authentication Material' RETURN t",
         "MATCH (t:Technique) WHERE t.name = 'a;b' RETURN t",
-        "MATCH (t:Technique) WHERE t.name = \"x // y\" RETURN t",
+        'MATCH (t:Technique) WHERE t.name = "x // y" RETURN t',
         "MATCH (t:Technique) WHERE t.name = 'LOAD' RETURN t",
         "MATCH (t:Technique) WHERE t.name = 'it\\'s; DROP' RETURN t",
         "MATCH (n) RETURN n // CREATE trailing comment",
@@ -176,7 +181,11 @@ def test_repair_prompt_contains_error_truncated(make_t2c):
     r = t2c.run("what")
     assert r.status == "ok" and r.attempts == 2 and len(fake.calls) == 2
     repair = fake.calls[1]["user"]
-    assert "MATCH (n RETURN n" in repair and "E" * 500 in repair and "E" * 501 not in repair
+    assert (
+        "MATCH (n RETURN n" in repair
+        and "E" * 500 in repair
+        and "E" * 501 not in repair
+    )
     assert "<question>\nwhat\n</question>" in repair
 
 
@@ -282,7 +291,10 @@ def test_repair_echoes_original_draft_not_limit(make_t2c):
     db.run_read.side_effect = [syntax_err(), [], [{"x": 1}]]
     t2c, _, fake = make_t2c("MATCH (n RETURN n", "MATCH (n) RETURN n", db=db)
     t2c.run("q")
-    assert "LIMIT" not in fake.calls[1]["user"].split("Previous Cypher:")[1].split("Error:")[0]
+    assert (
+        "LIMIT"
+        not in fake.calls[1]["user"].split("Previous Cypher:")[1].split("Error:")[0]
+    )
 
 
 def test_system_lists_allowlist_and_no_backticks():

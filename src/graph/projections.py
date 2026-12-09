@@ -18,8 +18,20 @@ if TYPE_CHECKING:
     from src.db import GraphDB
 
 PPR_PROJECTION = "tg_ppr"
-PPR_NODE_LABELS = (*communities.NODE_LABELS, "Mitigation", "Tactic", "Product", "Weakness")
-PPR_REL_TYPES = (*communities.REL_TYPES, "MITIGATES", "IN_TACTIC", "AFFECTS", "HAS_WEAKNESS")
+PPR_NODE_LABELS = (
+    *communities.NODE_LABELS,
+    "Mitigation",
+    "Tactic",
+    "Product",
+    "Weakness",
+)
+PPR_REL_TYPES = (
+    *communities.REL_TYPES,
+    "MITIGATES",
+    "IN_TACTIC",
+    "AFFECTS",
+    "HAS_WEAKNESS",
+)
 
 
 def projection_exists(db: GraphDB, name: str = PPR_PROJECTION) -> bool:
@@ -39,9 +51,13 @@ def ensure_ppr_projection(db: GraphDB) -> bool:
     if projection_exists(db):
         return True
     # Constant identifiers from PPR_NODE_LABELS / PPR_REL_TYPES only, never user input.
-    labels = [x for x in PPR_NODE_LABELS if db.run(f"MATCH (:`{x}`) RETURN 1 AS x LIMIT 1")]
+    labels = [
+        x for x in PPR_NODE_LABELS if db.run(f"MATCH (:`{x}`) RETURN 1 AS x LIMIT 1")
+    ]
     rels = [
-        t for t in PPR_REL_TYPES if db.run(f"MATCH ()-[:`{t}`]->() RETURN 1 AS x LIMIT 1")
+        t
+        for t in PPR_REL_TYPES
+        if db.run(f"MATCH ()-[:`{t}`]->() RETURN 1 AS x LIMIT 1")
     ]
     if not labels or not rels:
         return False

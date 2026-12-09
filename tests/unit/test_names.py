@@ -10,7 +10,9 @@ NAMES = {
 
 
 def test_wrong_name_after_id_is_replaced():
-    text, fixes = normalize_id_names("Actor G0035 (APT29/SUNBURST) used it [F1].", NAMES)
+    text, fixes = normalize_id_names(
+        "Actor G0035 (APT29/SUNBURST) used it [F1].", NAMES
+    )
     assert text == "Actor G0035 (Dragonfly) used it [F1]."
     assert len(fixes) == 1 and "G0035" in fixes[0]
 
@@ -39,8 +41,13 @@ def test_name_before_id_keeps_prefix_words():
 
 
 def test_backticked_ids():
-    text, _ = normalize_id_names("Wrong Name (`T1021`) and `T1068` (Public stuff).", NAMES)
-    assert text == "Remote Services (`T1021`) and `T1068` (Exploitation for Privilege Escalation)."
+    text, _ = normalize_id_names(
+        "Wrong Name (`T1021`) and `T1068` (Public stuff).", NAMES
+    )
+    assert (
+        text
+        == "Remote Services (`T1021`) and `T1068` (Exploitation for Privilege Escalation)."
+    )
 
 
 def test_unknown_id_untouched():
@@ -54,7 +61,9 @@ def test_empty_map_noop():
 
 
 def test_annotate_row_ids_adds_names_once():
-    out = annotate_row_ids("cypher: techniques=[T1068, T1190]; x=Remote Services (T1021)", NAMES)
+    out = annotate_row_ids(
+        "cypher: techniques=[T1068, T1190]; x=Remote Services (T1021)", NAMES
+    )
     assert "T1068 (Exploitation for Privilege Escalation)" in out
     assert "T1190 (Exploit Public-Facing Application)" in out
     assert "Remote Services (T1021)" in out and "T1021 (" not in out

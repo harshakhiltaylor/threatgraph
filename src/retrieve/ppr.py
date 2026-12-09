@@ -71,7 +71,13 @@ def personalized_pagerank(
     seeds = list(dict.fromkeys(u for u in seed_uids if isinstance(u, str)))
     if not seeds or not k or not ensure_ppr_projection(db):
         return []
-    params = {"g": PROJECTION, "seeds": seeds, "targets": targets, "damping": DAMPING, "k": k}
+    params = {
+        "g": PROJECTION,
+        "seeds": seeds,
+        "targets": targets,
+        "damping": DAMPING,
+        "k": k,
+    }
     try:
         rows = db.run(_PPR_Q, **params)
     except ClientError as e:

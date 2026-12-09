@@ -15,7 +15,9 @@ from src.retrieve.query_analysis import QType
 
 log = logging.getLogger(__name__)
 
-ABSTAIN_TEXT = "I don't have enough information in the ThreatGraph knowledge base to answer that."
+ABSTAIN_TEXT = (
+    "I don't have enough information in the ThreatGraph knowledge base to answer that."
+)
 
 _CITE_RULE = (
     "- Cite every claim with its context key in square brackets, for example [F1], [Q2], "
@@ -115,7 +117,9 @@ def answer(
         )
     except LLMFailure as e:
         return Answer(
-            text=f"{ABSTAIN_TEXT} (model unavailable: {e.reason})", abstained=True, model=model
+            text=f"{ABSTAIN_TEXT} (model unavailable: {e.reason})",
+            abstained=True,
+            model=model,
         )
     text = (raw or "").strip()
     if not text:

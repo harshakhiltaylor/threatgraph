@@ -14,7 +14,12 @@ log = logging.getLogger(__name__)
 SOURCE = "cvelist"
 
 # Highest CVSS version first.
-CVSS_KEYS = (("cvssV4_0", "4.0"), ("cvssV3_1", "3.1"), ("cvssV3_0", "3.0"), ("cvssV2_0", "2.0"))
+CVSS_KEYS = (
+    ("cvssV4_0", "4.0"),
+    ("cvssV3_1", "3.1"),
+    ("cvssV3_0", "3.0"),
+    ("cvssV2_0", "2.0"),
+)
 _SPLIT = re.compile(r"(?<!\\):")
 
 
@@ -27,7 +32,9 @@ def _best_cvss(container: dict) -> dict | None:
     for key, version in CVSS_KEYS:
         for m in metrics:
             body = m.get(key)
-            if isinstance(body, dict) and isinstance(body.get("baseScore"), (int, float)):
+            if isinstance(body, dict) and isinstance(
+                body.get("baseScore"), (int, float)
+            ):
                 out = {"cvss_score": float(body["baseScore"]), "cvss_version": version}
                 if body.get("vectorString"):
                     out["cvss_vector"] = body["vectorString"]
@@ -73,7 +80,9 @@ def parse_cve_records(paths: Mapping[str, Path]) -> tuple[GraphBatch, int]:
             batch.extend(parse_cve_record(path))
         except Exception as e:  # noqa: BLE001  any parse error must not abort the ingest
             failed += 1
-            log.warning("cve %s: unparseable record skipped (%s: %s)", cid, type(e).__name__, e)
+            log.warning(
+                "cve %s: unparseable record skipped (%s: %s)", cid, type(e).__name__, e
+            )
     return batch, failed
 
 
@@ -88,7 +97,9 @@ def parse_cve_record(path: Path) -> GraphBatch:
     cna = containers.get("cna") if isinstance(containers.get("cna"), dict) else {}
     adps = _dicts(containers.get("adp"))
     # CISA-ADP first so its data wins over other ADPs when the CNA has none.
-    adps.sort(key=lambda a: (a.get("providerMetadata") or {}).get("shortName") != "CISA-ADP")
+    adps.sort(
+        key=lambda a: (a.get("providerMetadata") or {}).get("shortName") != "CISA-ADP"
+    )
     sources = [cna, *adps]
 
     props: dict = {}
@@ -140,7 +151,9 @@ def parse_cve_record(path: Path) -> GraphBatch:
         vuid = f"vendor:{vendor}"
         add_node("Product", puid, {"name": f"{vendor} {product}"})
         add_node("Vendor", vuid, {"name": vendor})
-        batch.edges.append(EdgeRow("MADE_BY", ("Product", puid), ("Vendor", vuid), SOURCE))
+        batch.edges.append(
+            EdgeRow("MADE_BY", ("Product", puid), ("Vendor", vuid), SOURCE)
+        )
         batch.edges.append(
             EdgeRow(
                 "AFFECTS",

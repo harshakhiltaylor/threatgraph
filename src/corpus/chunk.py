@@ -71,7 +71,11 @@ def _units(text: str, budget: int, slice_tokens: int) -> list[tuple[str, str]]:
         for sent in (s.strip() for s in _SENT.split(para)):
             if not sent:
                 continue
-            for piece in _hard_split(sent, slice_tokens * 4) if approx_tokens(sent) > budget else [sent]:
+            for piece in (
+                _hard_split(sent, slice_tokens * 4)
+                if approx_tokens(sent) > budget
+                else [sent]
+            ):
                 out.append((piece, "\n\n" if first else " "))
                 first = False
     return out
@@ -109,7 +113,9 @@ def _tail(units: list[tuple[str, str]], overlap_tokens: int) -> list[tuple[str, 
     return tail
 
 
-def chunk_advisory(adv: Advisory, target_tokens: int = 800, overlap_tokens: int = 100) -> list[Chunk]:
+def chunk_advisory(
+    adv: Advisory, target_tokens: int = 800, overlap_tokens: int = 100
+) -> list[Chunk]:
     """Pack paragraphs per section up to ``target_tokens`` (prefix included); the tail of
     a full chunk (at most ``overlap_tokens``) opens the next chunk of the same section."""
     doc_uid = f"doc:{adv.doc_id}"
@@ -118,7 +124,9 @@ def chunk_advisory(adv: Advisory, target_tokens: int = 800, overlap_tokens: int 
     def emit(heading: str, prefix: str, units: list[tuple[str, str]]) -> None:
         text = prefix + _render(units)
         pos = len(chunks)
-        chunks.append(Chunk(f"{doc_uid}#{pos}", doc_uid, pos, heading, text, approx_tokens(text)))
+        chunks.append(
+            Chunk(f"{doc_uid}#{pos}", doc_uid, pos, heading, text, approx_tokens(text))
+        )
 
     for sec in adv.sections:
         prefix = f"[{adv.doc_id}] {sec.heading}\n"
@@ -171,14 +179,20 @@ def corpus_batch(advs: list[Advisory], chunks: list[Chunk]) -> GraphBatch:
                 },
             )
         )
-        b.edges.append(EdgeRow("HAS_CHUNK", ("Document", c.doc_uid), ("Chunk", c.uid), "derived"))
+        b.edges.append(
+            EdgeRow("HAS_CHUNK", ("Document", c.doc_uid), ("Chunk", c.uid), "derived")
+        )
         if prev is not None and prev.doc_uid == c.doc_uid:
-            b.edges.append(EdgeRow("NEXT_CHUNK", ("Chunk", prev.uid), ("Chunk", c.uid), "derived"))
+            b.edges.append(
+                EdgeRow("NEXT_CHUNK", ("Chunk", prev.uid), ("Chunk", c.uid), "derived")
+            )
         prev = c
         for kind, ids in extract_ids(c.text).items():
             label = _MENTION_LABELS.get(kind)
             for i in sorted(ids) if label else ():
-                b.edges.append(EdgeRow("MENTIONS", ("Chunk", c.uid), (label, i), "regex"))
+                b.edges.append(
+                    EdgeRow("MENTIONS", ("Chunk", c.uid), (label, i), "regex")
+                )
     return b
 
 
@@ -209,7 +223,9 @@ def run_corpus(
     counts = load_batch(db, batch)
 
     rev_path = settings.data_dir / "processed" / "attack_revoked.json"
-    revoked = json.loads(rev_path.read_text(encoding="utf-8")) if rev_path.exists() else None
+    revoked = (
+        json.loads(rev_path.read_text(encoding="utf-8")) if rev_path.exists() else None
+    )
     known = {r["uid"] for r in db.run("MATCH (t:Technique) RETURN t.uid AS uid")}
     cisa.save_gold(advs, settings, revoked=revoked, known=known)
 

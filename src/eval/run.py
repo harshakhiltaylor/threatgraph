@@ -55,7 +55,9 @@ def parse_names(raw: str, allowed: tuple[str, ...], kind: str) -> list[str]:
 def check_names(names: list[str], allowed: tuple[str, ...], kind: str) -> list[str]:
     bad = [n for n in names if n not in allowed]
     if bad:
-        raise ValueError(f"unknown {kind}(s): {', '.join(bad)}; choose from {', '.join(allowed)}")
+        raise ValueError(
+            f"unknown {kind}(s): {', '.join(bad)}; choose from {', '.join(allowed)}"
+        )
     if not names:
         raise ValueError(f"no {kind} given; choose from {', '.join(allowed)}")
     return list(dict.fromkeys(names))
@@ -107,7 +109,9 @@ def _er_resolver(svc, db: GraphDB) -> tuple[list[tuple[str, str]], EntityResolve
     leak the held-out aliases."""
     holdout = alias_holdout(db)
     index = AliasIndex.from_db(db).without(alias for alias, _ in holdout)
-    resolver = EntityResolver(db, svc.embedder, svc.llm, svc.settings, index, use_vector=False)
+    resolver = EntityResolver(
+        db, svc.embedder, svc.llm, svc.settings, index, use_vector=False
+    )
     return holdout, resolver
 
 
@@ -133,7 +137,9 @@ def _load_items(db: GraphDB, handwritten: Path) -> tuple[list[QAItem], list[QAIt
     items = generate_template_questions(db) + load_handwritten(handwritten)
     by_id = {i.id: i for i in items}
     ordered = [by_id[k] for k in sorted(by_id)]
-    return [i for i in ordered if i.qtype != "GLOBAL"], [i for i in ordered if i.qtype == "GLOBAL"]
+    return [i for i in ordered if i.qtype != "GLOBAL"], [
+        i for i in ordered if i.qtype == "GLOBAL"
+    ]
 
 
 def stratified_limit(items: list[QAItem], limit: int | None) -> list[QAItem]:
@@ -154,7 +160,12 @@ def stratified_limit(items: list[QAItem], limit: int | None) -> list[QAItem]:
 
 
 def _hostnames(db: GraphDB) -> set[str]:
-    return {r["h"] for r in db.run("MATCH (a:Asset) WHERE a.hostname IS NOT NULL RETURN a.hostname AS h")}
+    return {
+        r["h"]
+        for r in db.run(
+            "MATCH (a:Asset) WHERE a.hostname IS NOT NULL RETURN a.hostname AS h"
+        )
+    }
 
 
 def _reference(item: QAItem) -> str | None:
@@ -180,11 +191,22 @@ def _qa_row(system, item: QAItem, out: SystemOutput, hosts: set[str], svc) -> di
         row.update(precision=None, recall=None, f1=None)
     for k in KS:
         row[f"recall_at_{k}"] = (
-            recall_at_k(out.retrieved_ids, item.gold_support, k) if item.gold_support else None
+            recall_at_k(out.retrieved_ids, item.gold_support, k)
+            if item.gold_support
+            else None
         )
-    row["mrr"] = mrr(out.retrieved_ids, item.gold_support) if item.gold_support else None
+    row["mrr"] = (
+        mrr(out.retrieved_ids, item.gold_support) if item.gold_support else None
+    )
     t0 = time.perf_counter()
-    js = judge_answer(svc.llm, svc.settings, item.question, out.answer, out.context_text, _reference(item))
+    js = judge_answer(
+        svc.llm,
+        svc.settings,
+        item.question,
+        out.answer,
+        out.context_text,
+        _reference(item),
+    )
     row["judge_seconds"] = round(time.perf_counter() - t0, 4)
     row["judge_failed"] = js.failed
     row.update(
@@ -205,12 +227,16 @@ def _error_row(suite: str, system: str, item: QAItem, e: Exception) -> dict:
     }  # fmt: skip
 
 
-def _suite_qa(items: list[QAItem], systems: list[Any], hosts: set[str], svc) -> list[dict]:
+def _suite_qa(
+    items: list[QAItem], systems: list[Any], hosts: set[str], svc
+) -> list[dict]:
     rows = []
     for item in items:
         for system in systems:
             try:
-                rows.append(_qa_row(system, item, system.run(item.question), hosts, svc))
+                rows.append(
+                    _qa_row(system, item, system.run(item.question), hosts, svc)
+                )
             except Exception as e:  # noqa: BLE001 - one bad item must not end the run
                 rows.append(_error_row("qa", system.name, item, e))
     return rows
@@ -223,7 +249,9 @@ def _suite_global(items: list[QAItem], svc) -> list[dict]:
     for item in items:
         try:
             a, b = full.run(item.question), vec.run(item.question)
-            wins, failures = pairwise_detailed(svc.llm, svc.settings, item.question, a.answer, b.answer)
+            wins, failures = pairwise_detailed(
+                svc.llm, svc.settings, item.question, a.answer, b.answer
+            )
         except Exception as e:  # noqa: BLE001 - one bad item must not end the run
             rows.append(_error_row("global", name, item, e))
             continue
@@ -292,7 +320,9 @@ def _qa_table(rows: list[dict], systems: list[str], group: str | None) -> list[s
                 f"{sum(r['llm_seconds'] + r['judge_seconds'] for r in rs):.1f}",
                 f"{sum(r['elapsed_ms'] for r in rs) / len(rs):.0f}" if rs else "-",
             ]  # fmt: skip
-            out.append("| " + ("" if not group else f"{g} | ") + " | ".join(cells) + " |")
+            out.append(
+                "| " + ("" if not group else f"{g} | ") + " | ".join(cells) + " |"
+            )
     return out
 
 
@@ -307,7 +337,9 @@ _QA_NOTES = [
 ]
 
 
-def _summary(rows: list[dict], systems: list[str], suites: list[str], limit: int | None) -> str:
+def _summary(
+    rows: list[dict], systems: list[str], suites: list[str], limit: int | None
+) -> str:
     L = ["# ThreatGraph evaluation", "", f"Systems: {', '.join(systems)}. Suites: {', '.join(suites)}."
          + (f" Item limit: {limit}." if limit else ""), ""]  # fmt: skip
     for suite in suites:
@@ -315,7 +347,11 @@ def _summary(rows: list[dict], systems: list[str], suites: list[str], limit: int
         L += [f"## {suite}", ""]
         if suite == "extraction":
             if not rs or rs[0]["status"] == "missing":
-                L += ["| extraction | status |", "|---|---|", "| extraction | missing |"]
+                L += [
+                    "| extraction | status |",
+                    "|---|---|",
+                    "| extraction | missing |",
+                ]
             elif rs[0]["status"] == "no_docs":
                 L += ["No extracted document had gold techniques."]
             else:
@@ -386,7 +422,9 @@ def run_eval(
     systems = check_names(list(systems), ALL_SYSTEMS, "system")
     suites = check_names(list(suites), ALL_SUITES, "suite")
     if service is not None:
-        return _run(settings, service, systems, suites, limit, Path(out_dir), handwritten)
+        return _run(
+            settings, service, systems, suites, limit, Path(out_dir), handwritten
+        )
     from src.service import ThreatGraphService
 
     with ThreatGraphService(settings, fake=fake) as svc:
@@ -421,8 +459,12 @@ def _run(settings, svc, systems, suites, limit, out_dir, handwritten) -> Path:
             n += 1
             run_dir = out_dir / f"{stamp}-{n}"
     (run_dir / "results.jsonl").write_text(
-        "".join(json.dumps(r, default=_jsonable, ensure_ascii=False) + "\n" for r in rows),
+        "".join(
+            json.dumps(r, default=_jsonable, ensure_ascii=False) + "\n" for r in rows
+        ),
         encoding="utf-8",
     )
-    (run_dir / "summary.md").write_text(_summary(rows, systems, suites, limit), encoding="utf-8")
+    (run_dir / "summary.md").write_text(
+        _summary(rows, systems, suites, limit), encoding="utf-8"
+    )
     return run_dir

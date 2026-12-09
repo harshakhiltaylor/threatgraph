@@ -41,7 +41,11 @@ _REPORT_WRAP = ("<community_data>\n", "\n</community_data>")
 _SUMMARY_WRAP = ("<reported_descriptions>\n", "\n</reported_descriptions>")
 # Share of the context budget per section; unused share flows to the next section.
 _MEMBER_SHARES = (("MEMBERS:", 0.5), ("EDGES:", 0.4), ("EVIDENCE DOCUMENTS:", 0.1))
-_CHILD_SHARES = (("CHILD COMMUNITIES:", 0.6), ("OTHER MEMBERS:", 0.3), ("EVIDENCE DOCUMENTS:", 0.1))
+_CHILD_SHARES = (
+    ("CHILD COMMUNITIES:", 0.6),
+    ("OTHER MEMBERS:", 0.3),
+    ("EVIDENCE DOCUMENTS:", 0.1),
+)
 
 
 class Finding(BaseModel):
@@ -118,7 +122,9 @@ def report_budget(settings: Settings, max_context_tokens: int | None = None) -> 
         - _CTX_MARGIN
     )
     if derived < 256:
-        raise ValueError(f"llm_num_ctx={settings.llm_num_ctx} leaves no room for report context")
+        raise ValueError(
+            f"llm_num_ctx={settings.llm_num_ctx} leaves no room for report context"
+        )
     return derived if max_context_tokens is None else min(max_context_tokens, derived)
 
 
@@ -264,7 +270,9 @@ def _render(header: str, sections: list[Section], budget: int, uid: str) -> _Ren
         spent += heads[i] + used
         carry = alloc - heads[i] - used
     left = avail - spent
-    for i, (_, rows, _) in enumerate(secs):  # second pass: leftover to truncated sections
+    for i, (_, rows, _) in enumerate(
+        secs
+    ):  # second pass: leftover to truncated sections
         while take[i] < len(rows) and costs[i][take[i]] <= left:
             left -= costs[i][take[i]]
             take[i] += 1
@@ -387,7 +395,9 @@ def generate_reports(
         ctxs = _load_level(db, uids)
         rendered = {u: _context(ctxs[u], budget) for u in uids}
         items = [
-            LLMItem(u, REPORT_SYSTEM, _REPORT_WRAP[0] + rendered[u].text + _REPORT_WRAP[1])
+            LLMItem(
+                u, REPORT_SYSTEM, _REPORT_WRAP[0] + rendered[u].text + _REPORT_WRAP[1]
+            )
             for u in uids
         ]
         results = llm.map_structured(

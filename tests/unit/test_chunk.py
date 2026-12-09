@@ -7,11 +7,17 @@ from src.graph.embeddings import embedding_text
 
 
 def _adv(sections, techs=()):
-    return Advisory("AA00-000A", "t", "u", date(2024, 1, 1), sections, set(techs), set())
+    return Advisory(
+        "AA00-000A", "t", "u", date(2024, 1, 1), sections, set(techs), set()
+    )
 
 
 def test_approx_tokens():
-    assert approx_tokens("") == 0 and approx_tokens("abcd") == 1 and approx_tokens("abcde") == 2
+    assert (
+        approx_tokens("") == 0
+        and approx_tokens("abcd") == 1
+        and approx_tokens("abcde") == 2
+    )
 
 
 def test_chunk_sizes_and_overlap():
@@ -20,14 +26,20 @@ def test_chunk_sizes_and_overlap():
         [Section("Tech", "para one. " * 400 + "\n\n" + "para two. " * 50)], set(), set(),
     )  # fmt: skip
     cs = chunk_advisory(adv, 800, 100)
-    assert len(cs) >= 2 and all(c.token_count <= 900 for c in cs) and cs[0].uid == "doc:AA00-000A#0"
+    assert (
+        len(cs) >= 2
+        and all(c.token_count <= 900 for c in cs)
+        and cs[0].uid == "doc:AA00-000A#0"
+    )
     assert cs[0].text.startswith("[AA00-000A] Tech")
 
 
 def _overlap_chars(prev: str, nxt: str) -> int:
     """Longest k such that the first k chars of ``nxt`` body are the last k of ``prev`` body."""
     p, n = prev.split("\n", 1)[1], nxt.split("\n", 1)[1]
-    return max((k for k in range(1, min(len(p), len(n)) + 1) if p.endswith(n[:k])), default=0)
+    return max(
+        (k for k in range(1, min(len(p), len(n)) + 1) if p.endswith(n[:k])), default=0
+    )
 
 
 def test_overlap_is_real_tail_of_previous_chunk():
@@ -42,15 +54,22 @@ def test_overlap_is_real_tail_of_previous_chunk():
 
 
 def test_overlap_from_oversized_paragraphs_and_char_fallback():
-    paras = "\n\n".join(f"P{j} " + "alpha beta gamma. " * 70 for j in range(5))  # ~315 tokens each
+    paras = "\n\n".join(
+        f"P{j} " + "alpha beta gamma. " * 70 for j in range(5)
+    )  # ~315 tokens each
     cs = chunk_advisory(_adv([Section("S", paras)]), 800, 100)
     assert len(cs) >= 2 and all(c.token_count <= 800 for c in cs)
     for a, b in pairwise(cs):
         assert _overlap_chars(a.text, b.text) > 100
-    one_sentence = " ".join(f"w{i}" for i in range(1500))  # no sentence boundary: character tail at a word boundary
+    one_sentence = " ".join(
+        f"w{i}" for i in range(1500)
+    )  # no sentence boundary: character tail at a word boundary
     cs = chunk_advisory(_adv([Section("S", one_sentence)]), 300, 50)
     assert len(cs) >= 2 and all(c.token_count <= 300 for c in cs)
-    assert all(0 < approx_tokens("x" * _overlap_chars(a.text, b.text)) <= 50 for a, b in pairwise(cs))
+    assert all(
+        0 < approx_tokens("x" * _overlap_chars(a.text, b.text)) <= 50
+        for a, b in pairwise(cs)
+    )
 
 
 def test_no_overlap_across_sections():
@@ -99,28 +118,46 @@ def test_lexical_graph_shape():
     b = corpus_batch([adv], cs)
     doc = next(n for n in b.nodes if n.label == "Document")
     assert doc.uid == "doc:AA00-000A"
-    assert doc.props["published"] == "2024-01-01" and doc.props["gold_techniques"] == ["T1059", "T1190"]
+    assert doc.props["published"] == "2024-01-01" and doc.props["gold_techniques"] == [
+        "T1059",
+        "T1190",
+    ]
     assert doc.props["source_type"] == "cisa_advisory"
     has = [e for e in b.edges if e.type == "HAS_CHUNK"]
     nxt = [e for e in b.edges if e.type == "NEXT_CHUNK"]
     assert len(has) == len(cs) >= 3 and len(nxt) == len(cs) - 1
     assert all(e.source == "derived" for e in has + nxt)
-    assert nxt[0].src == ("Chunk", "doc:AA00-000A#0") and nxt[0].dst == ("Chunk", "doc:AA00-000A#1")
+    assert nxt[0].src == ("Chunk", "doc:AA00-000A#0") and nxt[0].dst == (
+        "Chunk",
+        "doc:AA00-000A#1",
+    )
 
 
 def test_embedding_text_per_label():
-    tech = {"name": "Phish", "description": "d" * 2000, "_procedures": ["p1", "p2", "p3", "p4"]}
+    tech = {
+        "name": "Phish",
+        "description": "d" * 2000,
+        "_procedures": ["p1", "p2", "p3", "p4"],
+    }
     t = embedding_text("Technique", tech)
     assert t.startswith("Phish") and "d" * 1500 in t and "d" * 1501 not in t
     assert "p1" in t and "p3" in t and "p4" not in t
-    actor = {"name": "APT29", "aliases": ["Cozy Bear", "Nobelium"], "description": "russian"}
+    actor = {
+        "name": "APT29",
+        "aliases": ["Cozy Bear", "Nobelium"],
+        "description": "russian",
+    }
     a = embedding_text("ThreatActor", actor)
     assert "APT29" in a and "Cozy Bear" in a and "russian" in a
-    assert "SUMMARY" in embedding_text("ThreatActor", {**actor, "reported_summary": "SUMMARY"})
+    assert "SUMMARY" in embedding_text(
+        "ThreatActor", {**actor, "reported_summary": "SUMMARY"}
+    )
     fb = embedding_text("Software", {"name": "X", "reported_summary": None,
                                      "reported_descriptions": ["FIRSTDESC", "second"]})  # fmt: skip
     assert "FIRSTDESC" in fb and "second" not in fb
-    v = embedding_text("Vulnerability", {"uid": "CVE-1-1", "kev_name": "Kev", "description": "desc"})
+    v = embedding_text(
+        "Vulnerability", {"uid": "CVE-1-1", "kev_name": "Kev", "description": "desc"}
+    )
     assert v.split() == ["CVE-1-1", "Kev", "desc"]
     assert embedding_text("Chunk", {"text": "hello"}) == "hello"
     assert embedding_text("Community", {"title": "T", "summary": "S"}) == "T\nS"

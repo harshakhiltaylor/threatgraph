@@ -36,7 +36,9 @@ def strip_invalid(text: str, invalid: list[str]) -> str:
     bad = set(invalid)
     if not bad:
         return text
-    return _SPACED_MARKER_RE.sub(lambda m: "" if m.group(1) in bad else m.group(0), text)
+    return _SPACED_MARKER_RE.sub(
+        lambda m: "" if m.group(1) in bad else m.group(0), text
+    )
 
 
 def unsupported_ids(text: str, ctx: Context) -> set[str]:

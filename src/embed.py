@@ -42,7 +42,11 @@ class BgeEmbedder:
     """bge-m3 via sentence-transformers; model loads on first embed()."""
 
     def __init__(
-        self, model_name: str, batch_size: int = 32, device: str = "mps", dim: int = 1024
+        self,
+        model_name: str,
+        batch_size: int = 32,
+        device: str = "mps",
+        dim: int = 1024,
     ) -> None:
         self.model_name = model_name
         self.batch_size = batch_size
@@ -109,13 +113,17 @@ class BgeReranker:
         if self._model is None:
             from sentence_transformers import CrossEncoder
 
-            self._model = CrossEncoder(self.model_name, device=_resolve_device(self.device))
+            self._model = CrossEncoder(
+                self.model_name, device=_resolve_device(self.device)
+            )
         return self._model
 
     def score(self, query: str, passages: list[str]) -> list[float]:
         if not passages:
             return []
-        scores = self._load().predict([(query, p) for p in passages], show_progress_bar=False)
+        scores = self._load().predict(
+            [(query, p) for p in passages], show_progress_bar=False
+        )
         return [float(s) for s in scores]
 
 

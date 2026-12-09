@@ -33,7 +33,10 @@ def _ctx(*items):
 def test_abstains_on_empty_context(fake_llm, settings):
     a = answer(fake_llm, settings, "q", Context([], True, []), QType.OUT_OF_SCOPE)
     assert a.abstained and fake_llm.calls == [] and a.text == ABSTAIN_TEXT
-    assert a.text == "I don't have enough information in the ThreatGraph knowledge base to answer that."
+    assert (
+        a.text
+        == "I don't have enough information in the ThreatGraph knowledge base to answer that."
+    )
 
 
 def test_citation_check():
@@ -48,7 +51,10 @@ def test_citation_keys_with_colons_and_hash():
         ContextItem("Q1", "row", "z"),
     )
     text = "a [C:doc:AA24-193A#3] b [R:c:0:1][Q1] c [C:doc:AA24-193A#3] [P9] [P9]"
-    assert check_citations(text, ctx) == (["C:doc:AA24-193A#3", "R:c:0:1", "Q1"], ["P9"])
+    assert check_citations(text, ctx) == (
+        ["C:doc:AA24-193A#3", "R:c:0:1", "Q1"],
+        ["P9"],
+    )
 
 
 def test_context_is_delimited_as_data(fake_llm_capture, settings):
@@ -93,7 +99,9 @@ def test_question_tags_stripped_to_fixpoint(settings):
 def test_invalid_markers_removed(settings, caplog):
     llm = FakeLLM({"answer": "A [F1] and B [F9] C CVE-2099-1111."})
     with caplog.at_level(logging.WARNING):
-        a = answer(llm, settings, "q", _ctx(ContextItem("F1", "fact", "x")), QType.PROFILE)
+        a = answer(
+            llm, settings, "q", _ctx(ContextItem("F1", "fact", "x")), QType.PROFILE
+        )
     assert "[F9]" not in a.text and "[F1]" in a.text
     assert a.citations == ["F1"] and a.invalid_citations == ["F9"] and not a.abstained
     assert any("CVE-2099-1111" in r.getMessage() for r in caplog.records)
@@ -103,7 +111,13 @@ def test_invalid_markers_removed(settings, caplog):
 def test_known_ids_not_logged(settings, caplog):
     llm = FakeLLM({"answer": "Uses T1190 [F1]."})
     with caplog.at_level(logging.WARNING):
-        answer(llm, settings, "q", _ctx(ContextItem("F1", "fact", "x", {"T1190"})), QType.PROFILE)
+        answer(
+            llm,
+            settings,
+            "q",
+            _ctx(ContextItem("F1", "fact", "x", {"T1190"})),
+            QType.PROFILE,
+        )
     assert not [r for r in caplog.records if "T1190" in r.getMessage()]
 
 
@@ -111,7 +125,11 @@ def test_llm_failure_gives_abstained_answer(settings):
     llm = FakeLLM({"answer": LLMFailure("timeout", "slow")})
     a = answer(llm, settings, "q", _ctx(ContextItem("F1", "fact", "x")), QType.PROFILE)
     assert a.abstained and a.citations == [] and a.invalid_citations == []
-    assert a.text.startswith(ABSTAIN_TEXT) and "model unavailable" in a.text and "timeout" in a.text
+    assert (
+        a.text.startswith(ABSTAIN_TEXT)
+        and "model unavailable" in a.text
+        and "timeout" in a.text
+    )
     assert a.model
 
 
@@ -126,8 +144,16 @@ def test_navigator_layer():
     assert [t["techniqueID"] for t in layer["techniques"]] == ["T1190", "T1566.001"]
     assert layer["domain"] == "enterprise-attack" and layer["name"] == "x"
     assert layer["versions"] == {"attack": "20", "navigator": "5.1.0", "layer": "4.5"}
-    assert layer["techniques"][0] == {"techniqueID": "T1190", "score": 1, "color": "#e60d0d"}
-    assert layer["gradient"] == {"colors": ["#ffffff", "#e60d0d"], "minValue": 0, "maxValue": 1}
+    assert layer["techniques"][0] == {
+        "techniqueID": "T1190",
+        "score": 1,
+        "color": "#e60d0d",
+    }
+    assert layer["gradient"] == {
+        "colors": ["#ffffff", "#e60d0d"],
+        "minValue": 0,
+        "maxValue": 1,
+    }
 
 
 def test_navigator_dedupes():
@@ -148,7 +174,9 @@ def test_non_key_brackets_are_prose(settings):
 def test_absent_chunk_key_is_invalid_and_stripped(settings):
     ctx = _ctx(ContextItem("F1", "fact", "x"))
     assert check_citations("a [C:doc:X#9] b [F1]", ctx) == (["F1"], ["C:doc:X#9"])
-    a = answer(FakeLLM({"answer": "a [C:doc:X#9] b [F1]"}), settings, "q", ctx, QType.PROFILE)
+    a = answer(
+        FakeLLM({"answer": "a [C:doc:X#9] b [F1]"}), settings, "q", ctx, QType.PROFILE
+    )
     assert a.text == "a b [F1]" and a.invalid_citations == ["C:doc:X#9"]
 
 
@@ -168,9 +196,14 @@ def test_answer_context_budget_fits_num_ctx(settings):
     q = "what techniques does APT29 use? " * 20
     full = settings.model_copy(update={"llm_num_ctx": 16384})
     b = answer_context_budget(full, q)
-    assert 0 < b < full.context_budget_tokens  # 12000 does not fit 16384 with the answer
+    assert (
+        0 < b < full.context_budget_tokens
+    )  # 12000 does not fit 16384 with the answer
     worst_ctx_chars = b * 4  # build_context counts len/4
-    assert est_tokens(ANSWER_SYSTEM + q) + worst_ctx_chars // 3 + ANSWER_MAX_TOKENS <= 16384
+    assert (
+        est_tokens(ANSWER_SYSTEM + q) + worst_ctx_chars // 3 + ANSWER_MAX_TOKENS
+        <= 16384
+    )
     tiny = settings.model_copy(update={"llm_num_ctx": 4096})
     assert answer_context_budget(tiny, q) < b
     none = settings.model_copy(update={"llm_num_ctx": 1000})
@@ -190,6 +223,12 @@ def test_answer_normalises_names_from_context_map(settings, caplog):
 
 def test_answer_names_param_overrides(settings):
     llm = FakeLLM({"answer": "G0035 (X) [F1]."})
-    a = answer(llm, settings, "q", _ctx(ContextItem("F1", "fact", "x")), QType.PROFILE,
-               names={"G0035": ("Dragonfly", set())})
+    a = answer(
+        llm,
+        settings,
+        "q",
+        _ctx(ContextItem("F1", "fact", "x")),
+        QType.PROFILE,
+        names={"G0035": ("Dragonfly", set())},
+    )
     assert a.text == "G0035 (Dragonfly) [F1]."

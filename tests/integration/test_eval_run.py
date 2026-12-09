@@ -55,8 +55,12 @@ def test_run_eval_all_suites_fake(tmp_path, eval_settings, small_graph_service):
 
 def test_extraction_missing_row(tmp_path, eval_settings, small_graph_service):
     d = run_eval(
-        eval_settings, systems=["full"], suites=["extraction"], out_dir=tmp_path,
-        service=small_graph_service, fake=True,
+        eval_settings,
+        systems=["full"],
+        suites=["extraction"],
+        out_dir=tmp_path,
+        service=small_graph_service,
+        fake=True,
     )
     assert "missing" in (d / "summary.md").read_text()
     rows = [json.loads(line) for line in (d / "results.jsonl").read_text().splitlines()]
@@ -68,12 +72,20 @@ def test_extraction_reads_file(tmp_path, eval_settings, small_graph_service):
     p.mkdir(parents=True)
     micro = {"precision": 0.5, "recall": 0.25, "f1": 0.33, "recall_nonliteral": None}
     (p / "extraction_eval.json").write_text(
-        json.dumps({"docs_evaluated": 2, "micro": {"combined": micro, "llm_only": micro,
-                                                   "regex_only": micro}})
+        json.dumps(
+            {
+                "docs_evaluated": 2,
+                "micro": {"combined": micro, "llm_only": micro, "regex_only": micro},
+            }
+        )
     )
     d = run_eval(
-        eval_settings, systems=["full"], suites=["extraction"], out_dir=tmp_path,
-        service=small_graph_service, fake=True,
+        eval_settings,
+        systems=["full"],
+        suites=["extraction"],
+        out_dir=tmp_path,
+        service=small_graph_service,
+        fake=True,
     )
     s = (d / "summary.md").read_text()
     assert "combined" in s and "0.500" in s and "missing" not in s
@@ -81,8 +93,12 @@ def test_extraction_reads_file(tmp_path, eval_settings, small_graph_service):
 
 def test_er_suite_on_small_graph(tmp_path, eval_settings, small_graph_service):
     d = run_eval(
-        eval_settings, systems=["full"], suites=["er"], out_dir=tmp_path,
-        service=small_graph_service, fake=True,
+        eval_settings,
+        systems=["full"],
+        suites=["er"],
+        out_dir=tmp_path,
+        service=small_graph_service,
+        fake=True,
     )
     rows = [json.loads(line) for line in (d / "results.jsonl").read_text().splitlines()]
     assert len(rows) >= 1 and all(r["suite"] == "er" for r in rows)
@@ -117,7 +133,9 @@ def test_er_index_lacks_holdout_and_no_vector_or_llm(
         resolver.resolve(alias, "ThreatActor")  # must not touch embedder or llm
 
 
-def test_run_eval_isolates_failing_item(tmp_path, eval_settings, small_graph_service, monkeypatch):
+def test_run_eval_isolates_failing_item(
+    tmp_path, eval_settings, small_graph_service, monkeypatch
+):
     from src.eval.baselines import FullSystem
 
     orig = FullSystem.run
@@ -131,8 +149,13 @@ def test_run_eval_isolates_failing_item(tmp_path, eval_settings, small_graph_ser
 
     monkeypatch.setattr(FullSystem, "run", flaky)
     d = run_eval(
-        eval_settings, systems=["full"], suites=["qa"], limit=4, out_dir=tmp_path,
-        service=small_graph_service, fake=True,
+        eval_settings,
+        systems=["full"],
+        suites=["qa"],
+        limit=4,
+        out_dir=tmp_path,
+        service=small_graph_service,
+        fake=True,
     )
     rows = [json.loads(line) for line in (d / "results.jsonl").read_text().splitlines()]
     errs = [r for r in rows if r["status"] == "error"]

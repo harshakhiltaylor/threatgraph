@@ -56,7 +56,9 @@ class UsageTracker:
         self.seconds = 0.0
         self.by_role: dict[str, int] = {}
 
-    def add(self, role: str, prompt_tokens: int, completion_tokens: int, seconds: float) -> None:
+    def add(
+        self, role: str, prompt_tokens: int, completion_tokens: int, seconds: float
+    ) -> None:
         with self._lock:
             self.calls += 1
             self.prompt_tokens += prompt_tokens
@@ -73,23 +75,45 @@ class LLM(Protocol):
     tracker: UsageTracker
 
     def structured(
-        self, *, system: str, user: str, schema: type[T], role: Role, max_tokens: int = 4096
+        self,
+        *,
+        system: str,
+        user: str,
+        schema: type[T],
+        role: Role,
+        max_tokens: int = 4096,
     ) -> T: ...
 
-    def text(self, *, system: str, user: str, role: Role, max_tokens: int = 4096) -> str: ...
+    def text(
+        self, *, system: str, user: str, role: Role, max_tokens: int = 4096
+    ) -> str: ...
 
     def map_structured(
-        self, items: list[LLMItem], *, schema: type[T], role: Role, max_tokens: int = 4096
+        self,
+        items: list[LLMItem],
+        *,
+        schema: type[T],
+        role: Role,
+        max_tokens: int = 4096,
     ) -> dict[str, "T | LLMFailure"]: ...
 
 
 def _map_structured[M: BaseModel](
-    llm: Any, items: list[LLMItem], schema: type[M], role: Role, workers: int, max_tokens: int = 4096
+    llm: Any,
+    items: list[LLMItem],
+    schema: type[M],
+    role: Role,
+    workers: int,
+    max_tokens: int = 4096,
 ) -> dict[str, "M | LLMFailure"]:
     def one(item: LLMItem) -> "M | LLMFailure":
         try:
             return llm.structured(
-                system=item.system, user=item.user, schema=schema, role=role, max_tokens=max_tokens
+                system=item.system,
+                user=item.user,
+                schema=schema,
+                role=role,
+                max_tokens=max_tokens,
             )
         except LLMFailure as e:
             return e
@@ -109,7 +133,9 @@ class OllamaLLM:
     think-400 downgrade can add one more POST per exchange, so at most 6.
     """
 
-    def __init__(self, settings: Settings, cache_path: Path, client: httpx.Client | None = None):
+    def __init__(
+        self, settings: Settings, cache_path: Path, client: httpx.Client | None = None
+    ):
         self.settings = settings
         self.tracker = UsageTracker()
         self._client = client or httpx.Client(timeout=settings.llm_timeout_s)
@@ -121,22 +147,31 @@ class OllamaLLM:
         self._db = sqlite3.connect(cache_path, check_same_thread=False)
         self._db_lock = threading.Lock()
         with self._db_lock, self._db:
-            self._db.execute("CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, content TEXT NOT NULL)")
+            self._db.execute(
+                "CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, content TEXT NOT NULL)"
+            )
 
     # --- cache -------------------------------------------------------------
     @staticmethod
-    def _key(model: str, system: str, user: str, schema_name: str, schema_json: str) -> str:
+    def _key(
+        model: str, system: str, user: str, schema_name: str, schema_json: str
+    ) -> str:
         raw = json.dumps([model, system, user, schema_name, schema_json])
         return hashlib.sha256(raw.encode()).hexdigest()
 
     def _cache_get(self, key: str) -> str | None:
         with self._db_lock:
-            row = self._db.execute("SELECT content FROM cache WHERE key = ?", (key,)).fetchone()
+            row = self._db.execute(
+                "SELECT content FROM cache WHERE key = ?", (key,)
+            ).fetchone()
         return row[0] if row else None
 
     def _cache_put(self, key: str, content: str) -> None:
         with self._db_lock, self._db:
-            self._db.execute("INSERT OR REPLACE INTO cache (key, content) VALUES (?, ?)", (key, content))
+            self._db.execute(
+                "INSERT OR REPLACE INTO cache (key, content) VALUES (?, ?)",
+                (key, content),
+            )
 
     # --- transport ---------------------------------------------------------
     def _post(self, payload: dict[str, Any]) -> httpx.Response:
@@ -150,7 +185,13 @@ class OllamaLLM:
         raise LLMFailure("timeout", f"{type(last).__name__}: {last}")
 
     def _chat(
-        self, *, model: str, messages: list[dict[str, str]], fmt: dict | None, max_tokens: int, role: str
+        self,
+        *,
+        model: str,
+        messages: list[dict[str, str]],
+        fmt: dict | None,
+        max_tokens: int,
+        role: str,
     ) -> str:
         payload: dict[str, Any] = {
             "model": model,
@@ -177,7 +218,9 @@ class OllamaLLM:
             del payload["think"]
             resp = self._post(payload)
         if resp.status_code >= 400:
-            raise LLMFailure("http_error", f"HTTP {resp.status_code}: {resp.text[:300]}")
+            raise LLMFailure(
+                "http_error", f"HTTP {resp.status_code}: {resp.text[:300]}"
+            )
         try:
             data = resp.json()
             content = data["message"]["content"]
@@ -193,7 +236,13 @@ class OllamaLLM:
 
     # --- public API --------------------------------------------------------
     def structured(
-        self, *, system: str, user: str, schema: type[T], role: Role, max_tokens: int = 4096
+        self,
+        *,
+        system: str,
+        user: str,
+        schema: type[T],
+        role: Role,
+        max_tokens: int = 4096,
     ) -> T:
         model = self.settings.model_for(role)
         schema_json = json.dumps(schema.model_json_schema(), sort_keys=True)
@@ -207,9 +256,14 @@ class OllamaLLM:
             else:
                 self.tracker.add_cache_hit()
                 return result
-        messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+        messages = [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ]
         fmt = schema.model_json_schema()
-        content = self._chat(model=model, messages=messages, fmt=fmt, max_tokens=max_tokens, role=role)
+        content = self._chat(
+            model=model, messages=messages, fmt=fmt, max_tokens=max_tokens, role=role
+        )
         try:
             result = schema.model_validate_json(content)
         except ValidationError as err:
@@ -221,7 +275,13 @@ class OllamaLLM:
                     "content": f"Your reply was invalid: {err}\nReturn only corrected JSON matching the schema.",
                 },
             ]
-            content = self._chat(model=model, messages=messages, fmt=fmt, max_tokens=max_tokens, role=role)
+            content = self._chat(
+                model=model,
+                messages=messages,
+                fmt=fmt,
+                max_tokens=max_tokens,
+                role=role,
+            )
             try:
                 result = schema.model_validate_json(content)
             except ValidationError as err2:
@@ -229,22 +289,36 @@ class OllamaLLM:
         self._cache_put(key, content)
         return result
 
-    def text(self, *, system: str, user: str, role: Role, max_tokens: int = 4096) -> str:
+    def text(
+        self, *, system: str, user: str, role: Role, max_tokens: int = 4096
+    ) -> str:
         model = self.settings.model_for(role)
         key = self._key(model, system, user, "", "")
         cached = self._cache_get(key)
         if cached is not None:
             self.tracker.add_cache_hit()
             return cached
-        messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
-        content = self._chat(model=model, messages=messages, fmt=None, max_tokens=max_tokens, role=role)
+        messages = [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ]
+        content = self._chat(
+            model=model, messages=messages, fmt=None, max_tokens=max_tokens, role=role
+        )
         self._cache_put(key, content)
         return content
 
     def map_structured(
-        self, items: list[LLMItem], *, schema: type[T], role: Role, max_tokens: int = 4096
+        self,
+        items: list[LLMItem],
+        *,
+        schema: type[T],
+        role: Role,
+        max_tokens: int = 4096,
     ) -> dict[str, "T | LLMFailure"]:
-        return _map_structured(self, items, schema, role, self.settings.llm_workers, max_tokens)
+        return _map_structured(
+            self, items, schema, role, self.settings.llm_workers, max_tokens
+        )
 
     def close(self) -> None:
         self._client.close()
@@ -255,7 +329,14 @@ class OllamaLLM:
 def ensure_model(settings: Settings, client: httpx.Client | None = None) -> None:
     """Raise RuntimeError unless every configured model is already pulled. Never pulls."""
     wanted = {settings.llm_model} | {
-        m for m in (settings.extract_model, settings.answer_model, settings.judge_model, settings.router_model) if m
+        m
+        for m in (
+            settings.extract_model,
+            settings.answer_model,
+            settings.judge_model,
+            settings.router_model,
+        )
+        if m
     }
     url = settings.ollama_url.rstrip("/") + "/api/tags"
     try:
@@ -267,7 +348,9 @@ def ensure_model(settings: Settings, client: httpx.Client | None = None) -> None
     have = names | {n.removesuffix(":latest") for n in names}
     for model in sorted(wanted):
         if model not in have:
-            raise RuntimeError(f"model {model!r} not found in Ollama; run: ollama pull {model}")
+            raise RuntimeError(
+                f"model {model!r} not found in Ollama; run: ollama pull {model}"
+            )
 
 
 class FakeLLM:
@@ -276,7 +359,9 @@ class FakeLLM:
     Dict lookup order: schema name, then role. An Exception instance is raised.
     """
 
-    def __init__(self, responses: "dict[str, Any] | Callable[[str, str, type | None], Any]"):
+    def __init__(
+        self, responses: "dict[str, Any] | Callable[[str, str, type | None], Any]"
+    ):
         self.responses = responses
         self.calls: list[dict[str, Any]] = []
         self.tracker = UsageTracker()
@@ -284,7 +369,12 @@ class FakeLLM:
         self._lock = threading.Lock()
 
     def _respond(
-        self, system: str, user: str, schema: type | None, role: str, max_tokens: int | None = None
+        self,
+        system: str,
+        user: str,
+        schema: type | None,
+        role: str,
+        max_tokens: int | None = None,
     ) -> Any:
         with self._lock:
             call = {"system": system, "user": user, "schema": schema, "role": role}
@@ -301,20 +391,35 @@ class FakeLLM:
             elif role in self.responses:
                 value = self.responses[role]
             else:
-                raise KeyError(f"FakeLLM has no response for schema={name!r} role={role!r}")
+                raise KeyError(
+                    f"FakeLLM has no response for schema={name!r} role={role!r}"
+                )
         if isinstance(value, Exception):
             raise value
         return value
 
     def structured(
-        self, *, system: str, user: str, schema: type[T], role: Role, max_tokens: int = 4096
+        self,
+        *,
+        system: str,
+        user: str,
+        schema: type[T],
+        role: Role,
+        max_tokens: int = 4096,
     ) -> T:
         return self._respond(system, user, schema, role)
 
-    def text(self, *, system: str, user: str, role: Role, max_tokens: int = 4096) -> str:
+    def text(
+        self, *, system: str, user: str, role: Role, max_tokens: int = 4096
+    ) -> str:
         return self._respond(system, user, None, role, max_tokens)
 
     def map_structured(
-        self, items: list[LLMItem], *, schema: type[T], role: Role, max_tokens: int = 4096
+        self,
+        items: list[LLMItem],
+        *,
+        schema: type[T],
+        role: Role,
+        max_tokens: int = 4096,
     ) -> dict[str, "T | LLMFailure"]:
         return _map_structured(self, items, schema, role, self.workers, max_tokens)

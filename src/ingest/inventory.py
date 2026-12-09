@@ -31,7 +31,9 @@ def generate_inventory(
         counters[role] = counters.get(role, 0) + 1
         hostname = f"{role}-{counters[role]:02d}"
         criticality = rng.choice(CRITICALITIES)
-        internet_facing = rng.random() < (0.8 if role in {"vpn", "fw", "web", "mail", "proxy"} else 0.1)
+        internet_facing = rng.random() < (
+            0.8 if role in {"vpn", "fw", "web", "mail", "proxy"} else 0.1
+        )
         versions = prod.get("versions")
         version = rng.choice(versions) if versions else None
         batch.nodes.append(

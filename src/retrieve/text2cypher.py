@@ -35,7 +35,8 @@ ALLOWED_PROCEDURES_DISPLAY = (
 )
 ALLOWED_PROCEDURES = frozenset(p.lower() for p in ALLOWED_PROCEDURES_DISPLAY)
 _ADMIN_RE = re.compile(
-    r"\b(USE|SHOW|TERMINATE|ALTER|GRANT|DENY|REVOKE|START\s+DATABASE|STOP\s+DATABASE)\b", re.IGNORECASE
+    r"\b(USE|SHOW|TERMINATE|ALTER|GRANT|DENY|REVOKE|START\s+DATABASE|STOP\s+DATABASE)\b",
+    re.IGNORECASE,
 )
 _LOAD_RE = re.compile(r"\bLOAD\b", re.IGNORECASE)
 _EXT_NS_RE = re.compile(r"\b(apoc|gds|dbms)\s*\.", re.IGNORECASE)
@@ -216,7 +217,9 @@ class Text2Cypher:
                 f"Error:\n{(err or '')[:_ERR_MAX]}\n"
                 "Return a corrected query."
             )
-        return self.llm.structured(system=SYSTEM, user=user, schema=CypherDraft, role="router")
+        return self.llm.structured(
+            system=SYSTEM, user=user, schema=CypherDraft, role="router"
+        )
 
     def _with_limit(self, cypher: str) -> str:
         """Original text (minus a trailing ';') plus a LIMIT unless one exists at top level."""
@@ -238,9 +241,13 @@ class Text2Cypher:
                 draft = self._draft(question, prev, err)
             except (LLMFailure, ValidationError) as e:
                 log.warning("text2cypher LLM failed: %s", e)
-                return CypherResult(query=None, rows=[], status="error", attempts=attempts)
+                return CypherResult(
+                    query=None, rows=[], status="error", attempts=attempts
+                )
             if draft.cypher is None or not draft.cypher.strip():
-                return CypherResult(query=None, rows=[], status="rejected", attempts=attempts)
+                return CypherResult(
+                    query=None, rows=[], status="rejected", attempts=attempts
+                )
             reason = check_cypher(draft.cypher)
             if reason:
                 log.warning("text2cypher rejected: %s", reason)
@@ -253,16 +260,23 @@ class Text2Cypher:
             except Exception as e:  # noqa: BLE001 - any driver error is reported, never raised
                 if _is_timeout(e) or not isinstance(e, ClientError):
                     log.warning("text2cypher EXPLAIN failed: %s", e)
-                    return CypherResult(query=query, rows=[], status="error", attempts=attempts)
+                    return CypherResult(
+                        query=query, rows=[], status="error", attempts=attempts
+                    )
                 prev, err = draft.cypher, str(getattr(e, "message", None) or e)
                 continue
             try:
                 rows = self.db.run_read(query, timeout_s=self.timeout_s)
             except Exception as e:  # noqa: BLE001 - any driver error is reported, never raised
                 log.warning("text2cypher execution failed: %s", e)
-                return CypherResult(query=query, rows=[], status="error", attempts=attempts)
+                return CypherResult(
+                    query=query, rows=[], status="error", attempts=attempts
+                )
             rows = rows[: self.row_limit]
             return CypherResult(
-                query=query, rows=rows, status="ok" if rows else "empty", attempts=attempts
+                query=query,
+                rows=rows,
+                status="ok" if rows else "empty",
+                attempts=attempts,
             )
         return CypherResult(query=query, rows=[], status="invalid", attempts=attempts)

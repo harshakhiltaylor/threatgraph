@@ -28,7 +28,8 @@ def match_uids(var: str, uids_expr: str, labels: Iterable[str] = ENTITY_LABELS) 
     if bad or not labels:
         raise ValueError(f"invalid labels: {bad or labels!r}")
     branches = "\n  UNION\n  ".join(
-        f"MATCH ({var}:`{x}`) WHERE {var}.uid IN {uids_expr} RETURN {var}" for x in labels
+        f"MATCH ({var}:`{x}`) WHERE {var}.uid IN {uids_expr} RETURN {var}"
+        for x in labels
     )
     return f"CALL () {{\n  {branches}\n}}"
 
@@ -41,7 +42,9 @@ def non_entity(var: str) -> str:
 
 def degree_expr(var: str) -> str:
     """Cypher expression: the stored ``degree`` of ``var``, else its live entity degree."""
-    return f"coalesce({var}.degree, COUNT {{ ({var})--(z) WHERE NOT {non_entity('z')} }})"
+    return (
+        f"coalesce({var}.degree, COUNT {{ ({var})--(z) WHERE NOT {non_entity('z')} }})"
+    )
 
 
 def edge_projection(rel: str) -> str:
@@ -81,7 +84,11 @@ def node_text(uid: str, name: object) -> str:
 def edge_score(confidence: float, support_count: int, degree: int | None) -> float:
     """``confidence * support_count / log(2 + degree)``: well-supported edges to
     specific (low-degree) nodes rank first."""
-    return float(confidence) * float(support_count) / math.log(2 + max(int(degree or 0), 0))
+    return (
+        float(confidence)
+        * float(support_count)
+        / math.log(2 + max(int(degree or 0), 0))
+    )
 
 
 def edge_key(row: dict) -> tuple[str, str, str]:

@@ -83,12 +83,18 @@ def test_answer_ids_hostname_boundaries():
 
 
 def test_detect_abstention_hedged_answer_is_not_abstention():
-    assert not detect_abstention("I cannot verify the date, but APT29 uses T1190 for access.")
-    assert not detect_abstention("I cannot verify the exact date, but APT29 is a Russian group.")
+    assert not detect_abstention(
+        "I cannot verify the date, but APT29 uses T1190 for access."
+    )
+    assert not detect_abstention(
+        "I cannot verify the exact date, but APT29 is a Russian group."
+    )
     assert detect_abstention("I don't know.")
     long_reply = "I cannot answer that. " + "word " * 60
     assert not detect_abstention(long_reply)  # long: an attempt
-    assert not detect_abstention("Intro sentence. I do not know about this")  # not first sentence
+    assert not detect_abstention(
+        "Intro sentence. I do not know about this"
+    )  # not first sentence
 
 
 def test_detect_abstention():
@@ -155,9 +161,13 @@ def test_pairwise_swaps(settings):  # position-biased judge must yield 0.5
 
 def test_pairwise_content_preference(settings):
     prefers_a_text = _verdicts(lambda a, b: "A" if a == "A" else "B")
-    assert all(v == 1.0 for v in pairwise(prefers_a_text, settings, "q", "A", "B").values())
+    assert all(
+        v == 1.0 for v in pairwise(prefers_a_text, settings, "q", "A", "B").values()
+    )
     prefers_b_text = _verdicts(lambda a, b: "A" if a == "B" else "B")
-    assert all(v == 0.0 for v in pairwise(prefers_b_text, settings, "q", "A", "B").values())
+    assert all(
+        v == 0.0 for v in pairwise(prefers_b_text, settings, "q", "A", "B").values()
+    )
 
 
 def test_pairwise_ties(settings):
@@ -199,7 +209,9 @@ def test_t2c_rows_feed_answer(settings):
     llm = FakeLLM({"answer": "It is G0001 [Q1]."})
     t2c = GraphOnlyT2C(None, llm, settings)
     t2c.t2c = SimpleNamespace(
-        run=lambda q: SimpleNamespace(status="ok", rows=[{"uid": "G0001", "name": "APT29"}])
+        run=lambda q: SimpleNamespace(
+            status="ok", rows=[{"uid": "G0001", "name": "APT29"}]
+        )
     )
     out = t2c.run("q")
     assert not out.abstained and "G0001" in out.retrieved_ids
@@ -235,7 +247,9 @@ def test_prompt_without_qtype_has_no_type_line():
 def test_baselines_send_no_type_line(settings):
     llm = FakeLLM({"answer": "It is G0001 [Q1]."})
     t2c = GraphOnlyT2C(None, llm, settings)
-    t2c.t2c = SimpleNamespace(run=lambda q: SimpleNamespace(status="ok", rows=[{"uid": "G0001"}]))
+    t2c.t2c = SimpleNamespace(
+        run=lambda q: SimpleNamespace(status="ok", rows=[{"uid": "G0001"}])
+    )
     t2c.run("q")
     assert "Question type" not in llm.calls[0]["user"]
 
@@ -264,8 +278,28 @@ def test_pairwise_failures_counted(settings):
 # ---- summary / run helpers with hand-built rows -------------------------------------
 
 
-def _row(system, template, *, org=False, post=False, unans=False, abst_ok=True, p=None, r=None,
-         f1=None, r5=None, r10=None, m=None, jc=0, jf=0, jr=0, failed=False, llm=0.0, js=0.0, ms=0):
+def _row(
+    system,
+    template,
+    *,
+    org=False,
+    post=False,
+    unans=False,
+    abst_ok=True,
+    p=None,
+    r=None,
+    f1=None,
+    r5=None,
+    r10=None,
+    m=None,
+    jc=0,
+    jf=0,
+    jr=0,
+    failed=False,
+    llm=0.0,
+    js=0.0,
+    ms=0,
+):
     return {
         "suite": "qa", "status": "ok", "system": system, "item_id": f"{template}:{system}:{ms}",
         "template": template, "org_specific": org, "post_cutoff": post, "unanswerable": unans,
@@ -278,16 +312,68 @@ def _row(system, template, *, org=False, post=False, unans=False, abst_ok=True, 
 
 def _rows():
     return [
-        _row("full", "t1", p=1.0, r=1.0, f1=1.0, r5=1.0, r10=1.0, m=1.0, jc=4, jf=5, jr=3,
-             llm=1.0, js=0.5, ms=100),
-        _row("full", "t2", org=True, post=True, abst_ok=False, p=0.5, r=0.0, f1=0.0, r5=0.0,
-             r10=0.5, m=0.5, failed=True, llm=2.0, js=0.5, ms=300),
+        _row(
+            "full",
+            "t1",
+            p=1.0,
+            r=1.0,
+            f1=1.0,
+            r5=1.0,
+            r10=1.0,
+            m=1.0,
+            jc=4,
+            jf=5,
+            jr=3,
+            llm=1.0,
+            js=0.5,
+            ms=100,
+        ),
+        _row(
+            "full",
+            "t2",
+            org=True,
+            post=True,
+            abst_ok=False,
+            p=0.5,
+            r=0.0,
+            f1=0.0,
+            r5=0.0,
+            r10=0.5,
+            m=0.5,
+            failed=True,
+            llm=2.0,
+            js=0.5,
+            ms=300,
+        ),
         _row("full", "t1", unans=True, jf=4, jr=2, llm=0.5, js=0.5, ms=200),
-        _row("closed_book", "t1", p=0.2, r=0.4, f1=0.3, r5=1.0, r10=1.0, m=1.0, jc=3, jf=5, jr=4,
-             llm=1.0, js=1.0, ms=50),
-        {"suite": "qa", "status": "error", "system": "full", "item_id": "t1:err", "template": "t1",
-         "org_specific": False, "post_cutoff": False, "qtype": "PROFILE",
-         "error_type": "RuntimeError", "error": "boom"},
+        _row(
+            "closed_book",
+            "t1",
+            p=0.2,
+            r=0.4,
+            f1=0.3,
+            r5=1.0,
+            r10=1.0,
+            m=1.0,
+            jc=3,
+            jf=5,
+            jr=4,
+            llm=1.0,
+            js=1.0,
+            ms=50,
+        ),
+        {
+            "suite": "qa",
+            "status": "error",
+            "system": "full",
+            "item_id": "t1:err",
+            "template": "t1",
+            "org_specific": False,
+            "post_cutoff": False,
+            "qtype": "PROFILE",
+            "error_type": "RuntimeError",
+            "error": "boom",
+        },
     ]
 
 
@@ -338,11 +424,24 @@ def test_summary_sections_and_notes():
 def test_summary_global_counts():
     from src.eval.run import _summary
 
-    w = dict.fromkeys(("comprehensiveness", "diversity", "empowerment", "directness"), 1.0)
+    w = dict.fromkeys(
+        ("comprehensiveness", "diversity", "empowerment", "directness"), 1.0
+    )
     rows = [
-        {"suite": "global", "status": "ok", "system": "x", "win_rates": w, "pairwise_failures": 1},
-        {"suite": "global", "status": "ok", "system": "x", "pairwise_failures": 0,
-         "win_rates": {k: 0.5 for k in w}},
+        {
+            "suite": "global",
+            "status": "ok",
+            "system": "x",
+            "win_rates": w,
+            "pairwise_failures": 1,
+        },
+        {
+            "suite": "global",
+            "status": "ok",
+            "system": "x",
+            "pairwise_failures": 0,
+            "win_rates": {k: 0.5 for k in w},
+        },
         {"suite": "global", "status": "error", "system": "x"},
     ]
     s = _summary(rows, ["full"], ["global"], None)
@@ -352,8 +451,10 @@ def test_summary_global_counts():
 def test_summary_er_note():
     from src.eval.run import _summary
 
-    rows = [{"suite": "er", "correct": True, "method": "fuzzy"},
-            {"suite": "er", "correct": False, "method": "new"}]
+    rows = [
+        {"suite": "er", "correct": True, "method": "fuzzy"},
+        {"suite": "er", "correct": False, "method": "new"},
+    ]
     s = _summary(rows, ["full"], ["er"], None)
     assert "| 2 | 1 | 0.500 | fuzzy=1, new=1 |" in s and "leak" in s
 
@@ -362,8 +463,15 @@ def _items():
     def it(i, t, q="PROFILE"):
         return QAItem(i, "q " + i, q, {"G1"}, set(), False, False, t)
 
-    return [it("b:2", "b"), it("a:1", "a"), it("a:2", "a"), it("c:1", "c"), it("b:1", "b"),
-            it("g:1", "handwritten", "GLOBAL"), it("a:3", "a")]
+    return [
+        it("b:2", "b"),
+        it("a:1", "a"),
+        it("a:2", "a"),
+        it("c:1", "c"),
+        it("b:1", "b"),
+        it("g:1", "handwritten", "GLOBAL"),
+        it("a:3", "a"),
+    ]
 
 
 def test_load_items_excludes_global(monkeypatch, tmp_path):
@@ -381,7 +489,12 @@ def test_stratified_limit_is_round_robin_and_deterministic():
 
     items = [i for i in _items() if i.qtype != "GLOBAL"]
     got = [i.id for i in stratified_limit(items, 4)]
-    assert got == ["a:1", "a:2", "b:1", "c:1"]  # picks a:1, b:1, c:1, a:2; returned in id order
+    assert got == [
+        "a:1",
+        "a:2",
+        "b:1",
+        "c:1",
+    ]  # picks a:1, b:1, c:1, a:2; returned in id order
     assert got == [i.id for i in stratified_limit(list(reversed(items)), 4)]
     assert [i.id for i in stratified_limit(items, None)] == sorted(i.id for i in items)
     assert len(stratified_limit(items, 99)) == len(items)
@@ -399,7 +512,8 @@ def test_suite_qa_isolates_failing_item(settings):
             return SystemOutput("fine G1", False, ["G1"], "ctx", 0.1, 5)
 
     svc = SimpleNamespace(
-        llm=_judge_llm(correctness=4, faithfulness=4, relevance=4, rationale="r"), settings=settings
+        llm=_judge_llm(correctness=4, faithfulness=4, relevance=4, rationale="r"),
+        settings=settings,
     )
     items = [i for i in _items() if i.id.startswith("a:")]
     rows = _suite_qa(items, [Boom()], set(), svc)
@@ -437,7 +551,17 @@ def test_cli_eval_fake_never_builds_ollama(monkeypatch, settings, tmp_path):
 
     monkeypatch.setattr(run, "run_eval", fake_run)
     res = CliRunner().invoke(
-        app, ["eval", "--fake", "--system", "full,closed_book", "--suite", "qa", "--limit", "3"]
+        app,
+        [
+            "eval",
+            "--fake",
+            "--system",
+            "full,closed_book",
+            "--suite",
+            "qa",
+            "--limit",
+            "3",
+        ],
     )
     assert res.exit_code == 0, res.output
     assert seen["fake"] is True and seen["systems"] == ["full", "closed_book"]
@@ -455,17 +579,26 @@ def test_judge_prompts_strip_judge_delimiter_lookalikes(settings):
     user = llm.calls[0]["user"]
     for tag in ("answer", "context", "reference", "answer_a"):
         n = len(re.findall(rf"</?{tag}\s*>", user, re.IGNORECASE))
-        assert n == (0 if tag == "answer_a" else 2), (tag, user)  # only the real wrapper pair
+        assert n == (0 if tag == "answer_a" else 2), (
+            tag,
+            user,
+        )  # only the real wrapper pair
     pair = FakeLLM({"judge": LLMFailure("x", "y")})
     pairwise(pair, settings, "q", evil, evil)
     for c in pair.calls:
         for tag in ("answer_a", "answer_b"):
             assert len(re.findall(rf"</?{tag}\s*>", c["user"], re.IGNORECASE)) == 2
-        assert len(re.findall(r"</?(answer|context)\s*>", c["user"], re.IGNORECASE)) == 0
+        assert (
+            len(re.findall(r"</?(answer|context)\s*>", c["user"], re.IGNORECASE)) == 0
+        )
 
 
 def test_detect_abstention_ignores_ids_echoed_from_question():
     assert detect_abstention("I can't answer what T1190 is.", "What is T1190?")
-    assert not detect_abstention("I can't answer what T1190 is.")  # no question: ID counts
+    assert not detect_abstention(
+        "I can't answer what T1190 is."
+    )  # no question: ID counts
     # an ID the question did not mention still marks an attempt
-    assert not detect_abstention("I can't be sure, but G0016 uses T1190.", "What is T1190?")
+    assert not detect_abstention(
+        "I can't be sure, but G0016 uses T1190.", "What is T1190?"
+    )

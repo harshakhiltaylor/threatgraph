@@ -31,7 +31,10 @@ _ACTORS = frozenset({"ThreatActor", "Campaign", "Software"})
 VALID_PAIRS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     "USES": (_ACTORS, frozenset({"Software"})),
     "EXPLOITS": (_ACTORS, frozenset({"Vulnerability"})),
-    "TARGETS": (frozenset({"ThreatActor", "Campaign"}), frozenset({"Sector", "Country"})),
+    "TARGETS": (
+        frozenset({"ThreatActor", "Campaign"}),
+        frozenset({"Sector", "Country"}),
+    ),
     "ATTRIBUTED_TO": (frozenset({"Campaign"}), frozenset({"ThreatActor"})),
     "ORIGINATES_FROM": (frozenset({"ThreatActor"}), frozenset({"Country"})),
 }
@@ -57,7 +60,9 @@ def _node_row(e: ExtractedEntity, res: Resolution, is_new: bool) -> NodeRow | No
         if desc:
             props["reported_descriptions"] = [desc]
         return NodeRow(res.label, res.uid, props)
-    return NodeRow(res.label, res.uid, {"reported_descriptions": [desc]}) if desc else None
+    return (
+        NodeRow(res.label, res.uid, {"reported_descriptions": [desc]}) if desc else None
+    )
 
 
 def _behavior_source(
@@ -70,7 +75,11 @@ def _behavior_source(
             return res
     for typ in _BEHAVIOR_TYPES:
         res = resolve(actor, typ, "")
-        if res is not None and res.method not in ("new", "fixed") and res.label in _ACTORS:
+        if (
+            res is not None
+            and res.method not in ("new", "fixed")
+            and res.label in _ACTORS
+        ):
             return res
     return None
 
@@ -161,11 +170,18 @@ def extraction_batch(
         if not lb.technique_uids:
             continue
         actor = lb.behavior.actor_or_software
-        src = None if is_generic_actor(actor) else _behavior_source(actor, by_name, resolve)
+        src = (
+            None
+            if is_generic_actor(actor)
+            else _behavior_source(actor, by_name, resolve)
+        )
         if src is None:
             st.dropped_generic_behavior += 1
             continue
-        props = {"evidence_text": lb.behavior.evidence, "behavior": lb.behavior.behavior}
+        props = {
+            "evidence_text": lb.behavior.evidence,
+            "behavior": lb.behavior.behavior,
+        }
         for t in lb.technique_uids:
             b.edges.append(
                 EdgeRow(

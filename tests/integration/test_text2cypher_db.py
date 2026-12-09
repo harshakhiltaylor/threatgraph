@@ -48,14 +48,24 @@ def test_tiny_timeout_is_error_in_execution(small_graph, db, make_fake_llm, sett
 
     db.run_read = spy
     fake = make_fake_llm(
-        [CypherDraft(cypher="UNWIND range(1, 100000000) AS i WITH i WHERE i % 7 = 0 RETURN count(i) AS c")]
+        [
+            CypherDraft(
+                cypher="UNWIND range(1, 100000000) AS i WITH i WHERE i % 7 = 0 RETURN count(i) AS c"
+            )
+        ]
     )
     r = Text2Cypher(db, fake, settings, timeout_s=0.3).run("q")
     assert r.status == "error" and len(fake.calls) == 1
-    assert len(calls) == 2 and calls[0].startswith("EXPLAIN") and not calls[1].startswith("EXPLAIN")
+    assert (
+        len(calls) == 2
+        and calls[0].startswith("EXPLAIN")
+        and not calls[1].startswith("EXPLAIN")
+    )
 
 
-@pytest.mark.parametrize("fs", [f for f in FEW_SHOTS if f.cypher], ids=lambda f: f.question[:30])
+@pytest.mark.parametrize(
+    "fs", [f for f in FEW_SHOTS if f.cypher], ids=lambda f: f.question[:30]
+)
 def test_few_shots_explain(small_graph, db, fs):
     assert not FORBIDDEN.search(fs.cypher) and check_cypher(fs.cypher) is None
     db.run_read("EXPLAIN " + fs.cypher)

@@ -116,7 +116,9 @@ def unambiguous_aliases(db: GraphDB) -> list[tuple[str, str]]:
     )
 
 
-def alias_holdout(db: GraphDB, frac: float = 0.2, seed: int = 7) -> list[tuple[str, str]]:
+def alias_holdout(
+    db: GraphDB, frac: float = 0.2, seed: int = 7
+) -> list[tuple[str, str]]:
     """Deterministic ``(alias, uid)`` pairs sampled from ThreatActor aliases that differ from
     the actor name. ``frac`` of the eligible pairs, at least 1 when any exist."""
     pairs = unambiguous_aliases(db)

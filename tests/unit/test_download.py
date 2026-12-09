@@ -64,7 +64,10 @@ def test_unknown_source(tmp_settings):
 
 def test_429_honours_retry_after(respx_mock, tmp_settings, sleeps):
     route = respx_mock.get(SOURCES["kev"]).mock(
-        side_effect=[httpx.Response(429, headers={"Retry-After": "7"}), httpx.Response(200, json={})]
+        side_effect=[
+            httpx.Response(429, headers={"Retry-After": "7"}),
+            httpx.Response(200, json={}),
+        ]
     )
     download_source("kev", tmp_settings)
     assert route.call_count == 2 and sleeps == [7.0]
@@ -113,11 +116,16 @@ def test_cve_records_skip_404(respx_mock, tmp_settings):
     respx_mock.get("https://cveawg.mitre.org/api/cve/CVE-1999-0000").respond(404)
     got = fetch_cve_records(["CVE-2024-3400", "CVE-1999-0000"], tmp_settings)
     assert set(got) == {"CVE-2024-3400"}
-    assert got["CVE-2024-3400"] == tmp_settings.data_dir / "raw" / "cve" / "CVE-2024-3400.json"
+    assert (
+        got["CVE-2024-3400"]
+        == tmp_settings.data_dir / "raw" / "cve" / "CVE-2024-3400.json"
+    )
 
 
 def test_cve_record_cached_not_refetched(respx_mock, tmp_settings):
-    route = respx_mock.get("https://cveawg.mitre.org/api/cve/CVE-2024-3400").respond(json={"x": 1})
+    route = respx_mock.get("https://cveawg.mitre.org/api/cve/CVE-2024-3400").respond(
+        json={"x": 1}
+    )
     fetch_cve_records(["CVE-2024-3400"], tmp_settings)
     fetch_cve_records(["CVE-2024-3400"], tmp_settings)
     assert route.call_count == 1
@@ -128,7 +136,9 @@ def test_cve_invalid_id_skipped(respx_mock, tmp_settings):
 
 
 def test_epss_batches_of_100(respx_mock, tmp_settings):
-    route = respx_mock.get(url__startswith="https://api.first.org/data/v1/epss").respond(json={"data": []})
+    route = respx_mock.get(
+        url__startswith="https://api.first.org/data/v1/epss"
+    ).respond(json={"data": []})
     fetch_epss([f"CVE-2024-{i:04d}" for i in range(250)], tmp_settings)
     assert route.call_count == 3
 
@@ -140,10 +150,17 @@ def test_epss_merges_and_paginates(respx_mock, tmp_settings):
     def handler(request):
         offset = int(request.url.params.get("offset", 0))
         if offset == 0:
-            return httpx.Response(200, json={"total": 3, "offset": 0, "limit": 2, "data": [row(0), row(1)]})
-        return httpx.Response(200, json={"total": 3, "offset": 2, "limit": 2, "data": [row(2)]})
+            return httpx.Response(
+                200,
+                json={"total": 3, "offset": 0, "limit": 2, "data": [row(0), row(1)]},
+            )
+        return httpx.Response(
+            200, json={"total": 3, "offset": 2, "limit": 2, "data": [row(2)]}
+        )
 
-    route = respx_mock.get(url__startswith="https://api.first.org/data/v1/epss").mock(side_effect=handler)
+    route = respx_mock.get(url__startswith="https://api.first.org/data/v1/epss").mock(
+        side_effect=handler
+    )
     p = fetch_epss(["CVE-2024-0000", "CVE-2024-0001", "CVE-2024-0002"], tmp_settings)
     assert route.call_count == 2
     assert [r["cve"] for r in json.loads(p.read_text())["data"]] == [
@@ -155,9 +172,9 @@ def test_epss_merges_and_paginates(respx_mock, tmp_settings):
 
 def test_nvd_sends_api_key_and_rate_limits(respx_mock, tmp_settings, sleeps):
     s = tmp_settings.model_copy(update={"nvd_api_key": "k3y"})
-    route = respx_mock.get(url__startswith="https://services.nvd.nist.gov/rest/json/cves/2.0").respond(
-        json={"vulnerabilities": []}
-    )
+    route = respx_mock.get(
+        url__startswith="https://services.nvd.nist.gov/rest/json/cves/2.0"
+    ).respond(json={"vulnerabilities": []})
     got = fetch_nvd(["CVE-2024-0001", "CVE-2024-0002"], s)
     assert set(got) == {"CVE-2024-0001", "CVE-2024-0002"}
     assert all(c.request.headers["apiKey"] == "k3y" for c in route.calls)
@@ -166,7 +183,9 @@ def test_nvd_sends_api_key_and_rate_limits(respx_mock, tmp_settings, sleeps):
 
 
 def test_nvd_no_key_slower_and_no_header(respx_mock, tmp_settings, sleeps):
-    route = respx_mock.get(url__startswith="https://services.nvd.nist.gov/rest/json/cves/2.0").respond(json={})
+    route = respx_mock.get(
+        url__startswith="https://services.nvd.nist.gov/rest/json/cves/2.0"
+    ).respond(json={})
     fetch_nvd(["CVE-2024-0001", "CVE-2024-0002"], tmp_settings)
     assert "apikey" not in route.calls[0].request.headers
     assert sleeps == [6.0]

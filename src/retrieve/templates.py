@@ -119,12 +119,22 @@ def actor_profile(db: GraphDB, actor_uid: str) -> dict:
     if not rows:
         return {}
     out = rows[0]
-    for k in ("countries", "sectors", "techniques", "software", "cves", "campaigns", "documents"):
+    for k in (
+        "countries",
+        "sectors",
+        "techniques",
+        "software",
+        "cves",
+        "campaigns",
+        "documents",
+    ):
         out[k] = sorted(out[k], key=lambda x: (x["uid"], x.get("relation", "")))
     return out
 
 
-def coverage_gaps(db: GraphDB, actor_uids: list[str], platform: str | None = None) -> list[dict]:
+def coverage_gaps(
+    db: GraphDB, actor_uids: list[str], platform: str | None = None
+) -> list[dict]:
     """Techniques used by ``actor_uids`` that no DetectionStrategy DETECTS through an
     Analytic on ``platform`` (any platform when ``None``; case-insensitive). Platforms come
     from ``Analytic.platforms`` via ``HAS_ANALYTIC``: ATT&CK v18+ strategies carry none.
@@ -135,7 +145,9 @@ def coverage_gaps(db: GraphDB, actor_uids: list[str], platform: str | None = Non
     return rows
 
 
-def mitigation_coverage(db: GraphDB, technique_uids: list[str], top_n: int = 10) -> list[dict]:
+def mitigation_coverage(
+    db: GraphDB, technique_uids: list[str], top_n: int = 10
+) -> list[dict]:
     """Greedy set cover of ``technique_uids`` by Mitigations. Each step takes the
     mitigation covering the most still-uncovered techniques (ties: lower uid) and stops at
     ``top_n`` picks or when no mitigation adds coverage. Rows ``{mitigation, name, covers,
@@ -159,7 +171,12 @@ def mitigation_coverage(db: GraphDB, technique_uids: list[str], top_n: int = 10)
             break
         uncovered -= covers
         out.append(
-            {"mitigation": best, "name": name, "covers": sorted(covers), "marginal_gain": gain}
+            {
+                "mitigation": best,
+                "name": name,
+                "covers": sorted(covers),
+                "marginal_gain": gain,
+            }
         )
     return out
 

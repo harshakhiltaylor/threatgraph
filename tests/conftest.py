@@ -56,7 +56,9 @@ def _wipe(database: GraphDB) -> None:
     database.run("MATCH (n) DETACH DELETE n")
     for row in database.run("SHOW CONSTRAINTS YIELD name RETURN name"):
         database.run(f"DROP CONSTRAINT `{row['name']}` IF EXISTS")
-    for row in database.run("SHOW INDEXES YIELD name, type WHERE type <> 'LOOKUP' RETURN name"):
+    for row in database.run(
+        "SHOW INDEXES YIELD name, type WHERE type <> 'LOOKUP' RETURN name"
+    ):
         database.run(f"DROP INDEX `{row['name']}` IF EXISTS")
 
 
@@ -64,7 +66,9 @@ def _cypher_statements(path: Path) -> list[str]:
     """Statements of a fixture ``.cypher`` file: full-line ``//`` comments dropped, split on
     ``;`` at line ends."""
     body = "\n".join(
-        line for line in path.read_text().splitlines() if not line.lstrip().startswith("//")
+        line
+        for line in path.read_text().splitlines()
+        if not line.lstrip().startswith("//")
     )
     return [s.strip() for s in body.split(";\n") if s.strip().rstrip(";").strip()]
 
@@ -130,7 +134,9 @@ def tmp_settings(monkeypatch, tmp_path):
 def db_settings(monkeypatch, _neo4j_creds):
     _clean_tg_env(monkeypatch)
     uri, user, password = _neo4j_creds
-    return Settings(_env_file=None, neo4j_uri=uri, neo4j_user=user, neo4j_password=password)
+    return Settings(
+        _env_file=None, neo4j_uri=uri, neo4j_user=user, neo4j_password=password
+    )
 
 
 @pytest.fixture

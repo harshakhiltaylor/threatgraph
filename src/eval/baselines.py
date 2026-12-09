@@ -89,7 +89,9 @@ def ranked_ids(items: list[ContextItem]) -> list[str]:
     return out
 
 
-def _from_context(question, llm, settings, ctx: Context, t0: float, pre_llm: float = 0.0):
+def _from_context(
+    question, llm, settings, ctx: Context, t0: float, pre_llm: float = 0.0
+):
     t1 = time.perf_counter()
     ans = answer(llm, settings, question, ctx, _QTYPE)
     return SystemOutput(
@@ -127,7 +129,13 @@ class VectorRAG:
     name = "vector_rag"
 
     def __init__(self, db, embedder, llm: LLM, settings: Settings, k: int = 8) -> None:
-        self.db, self.embedder, self.llm, self.settings, self.k = db, embedder, llm, settings, k
+        self.db, self.embedder, self.llm, self.settings, self.k = (
+            db,
+            embedder,
+            llm,
+            settings,
+            k,
+        )
 
     def run(self, question: str) -> SystemOutput:
         t0 = time.perf_counter()

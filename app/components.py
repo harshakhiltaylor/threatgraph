@@ -79,7 +79,9 @@ def citations_caption(citations: list[str]) -> str:
     return "Citations: " + ", ".join(md_escape(c) for c in citations)
 
 
-_CDN_LINK = re.compile(r"<link\b[^>]*\bhref=[\"']https?://[^>]*>", re.IGNORECASE | re.DOTALL)
+_CDN_LINK = re.compile(
+    r"<link\b[^>]*\bhref=[\"']https?://[^>]*>", re.IGNORECASE | re.DOTALL
+)
 _CDN_SCRIPT = re.compile(
     r"<script\b[^>]*\bsrc=[\"']https?://[^>]*>\s*</script>", re.IGNORECASE | re.DOTALL
 )

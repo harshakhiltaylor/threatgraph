@@ -15,7 +15,11 @@ def _by(items, template):
 
 def _find(items, template, *needles):
     hits = [i for i in _by(items, template) if all(n in i.question for n in needles)]
-    assert len(hits) == 1, (template, needles, [i.question for i in _by(items, template)])
+    assert len(hits) == 1, (
+        template,
+        needles,
+        [i.question for i in _by(items, template)],
+    )
     return hits[0]
 
 
@@ -41,7 +45,9 @@ def test_exact_gold_per_template(db, small_graph):
     assert i.gold_support >= {"G0001", "M1030"}
     assert i.qtype == "COVERAGE_GAP" and not i.org_specific
     # G0002's llm-only T1566.001 never shows
-    g2 = [x for x in _by(items, "actor_techniques_mitigated") if "(G0002)" in x.question]
+    g2 = [
+        x for x in _by(items, "actor_techniques_mitigated") if "(G0002)" in x.question
+    ]
     assert {frozenset(x.gold_answers) for x in g2} == {frozenset({"T1059.001"})}
 
     i = _find(items, "kev_ransomware_vendor", "paloaltonetworks")
@@ -53,7 +59,10 @@ def test_exact_gold_per_template(db, small_graph):
     assert i.gold_support == {"CVE-2024-3400", "CWE-77"}
     assert len(_by(items, "cve_weakness")) == 1
 
-    assert _find(items, "cve_enables", "CVE-2024-3400").gold_answers == {"T1190", "T1059.001"}
+    assert _find(items, "cve_enables", "CVE-2024-3400").gold_answers == {
+        "T1190",
+        "T1059.001",
+    }
     assert _find(items, "cve_enables", "CVE-2023-42793").gold_answers == {"T1190"}
     assert _find(items, "cve_enables", "CVE-2023-42793").qtype == "ID_LOOKUP"
 
@@ -64,7 +73,10 @@ def test_exact_gold_per_template(db, small_graph):
     assert ex[0].gold_support >= {"G0001", "CVE-2024-3400"}
 
     gaps = {
-        (re.search(r"\((G\d+)\)", x.question).group(1), re.search(r"with an? (\w+) analytic", x.question).group(1)): x
+        (
+            re.search(r"\((G\d+)\)", x.question).group(1),
+            re.search(r"with an? (\w+) analytic", x.question).group(1),
+        ): x
         for x in _by(items, "technique_detection_gap")
     }
     assert set(gaps) == {("G0001", "Windows"), ("G0002", "Windows"), ("G0002", "Linux")}
@@ -81,9 +93,7 @@ def test_exact_gold_per_template(db, small_graph):
 
 
 def test_org_kev_recent_and_post_cutoff(db, small_graph):
-    items = generate_template_questions(
-        db, n_per_template=10, cutoff=date(2024, 4, 1)
-    )
+    items = generate_template_questions(db, n_per_template=10, cutoff=date(2024, 4, 1))
     rec = _by(items, "org_kev_recent")
     assert rec and all(i.org_specific and i.qtype == "EXPOSURE" for i in rec)
     by_date = {re.search(r"\d{4}-\d{2}-\d{2}", i.question).group(0): i for i in rec}
@@ -100,7 +110,8 @@ def test_unanswerable_kinds(db, small_graph):
     items = _by(generate_template_questions(db, n_per_template=5), "unanswerable")
     assert len(items) >= 3
     assert all(
-        i.qtype == "OUT_OF_SCOPE" and not i.gold_answers and not i.gold_support for i in items
+        i.qtype == "OUT_OF_SCOPE" and not i.gold_answers and not i.gold_support
+        for i in items
     )
     qs = " ".join(i.question for i in items)
     assert "Purple Llama Collective" in qs
@@ -140,12 +151,17 @@ def test_alias_holdout_empty(db):
 
 def _add_actor(db, uid, name, aliases):
     db.run(
-        "CREATE (:ThreatActor {uid: $u, name: $n, aliases: $a})", u=uid, n=name, a=aliases
+        "CREATE (:ThreatActor {uid: $u, name: $n, aliases: $a})",
+        u=uid,
+        n=name,
+        a=aliases,
     )
 
 
 def test_shared_alias_skipped_everywhere(db, small_graph):
-    _add_actor(db, "G0003", "Shadow Crew", ["Shadow Crew", "Cozy Bear"])  # shared with G0001
+    _add_actor(
+        db, "G0003", "Shadow Crew", ["Shadow Crew", "Cozy Bear"]
+    )  # shared with G0001
     items = generate_template_questions(db, n_per_template=50)
     assert not [i for i in _by(items, "actor_alias") if "Cozy Bear" in i.question]
     assert _find(items, "actor_alias", "Carbon Spider").gold_answers == {"G0002"}
@@ -154,7 +170,9 @@ def test_shared_alias_skipped_everywhere(db, small_graph):
 
 
 def test_case_only_alias_variant_skipped(db, small_graph):
-    _add_actor(db, "G0004", "Night Owl", ["Night Owl", "NIGHT OWL", "night-owl", "Hoot"])
+    _add_actor(
+        db, "G0004", "Night Owl", ["Night Owl", "NIGHT OWL", "night-owl", "Hoot"]
+    )
     items = generate_template_questions(db, n_per_template=50)
     qs = [i.question for i in _by(items, "actor_alias")]
     assert not any("NIGHT OWL" in q or "night-owl" in q for q in qs)

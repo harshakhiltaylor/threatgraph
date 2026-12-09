@@ -3,9 +3,18 @@ from typing import Literal
 from pydantic import BaseModel
 
 EntityType = Literal[
-    "ThreatActor", "Malware", "Tool", "Campaign", "Vulnerability", "Product", "Sector", "Country"
+    "ThreatActor",
+    "Malware",
+    "Tool",
+    "Campaign",
+    "Vulnerability",
+    "Product",
+    "Sector",
+    "Country",
 ]
-RelationType = Literal["USES", "EXPLOITS", "TARGETS", "ATTRIBUTED_TO", "ORIGINATES_FROM"]
+RelationType = Literal[
+    "USES", "EXPLOITS", "TARGETS", "ATTRIBUTED_TO", "ORIGINATES_FROM"
+]
 
 
 class ExtractedEntity(BaseModel):

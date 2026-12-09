@@ -143,7 +143,9 @@ def _report_for(user: str) -> CommunityReport:
     cu = _community_of(user)
     ids = [u for u in sorted(LABEL_OF) if re.search(rf"\b{re.escape(u)}\b", user)]
     ids = ids or [c for c in sorted(set(_ANY_COMMUNITY_RE.findall(user))) if c != cu]
-    ids = ids or re.findall(r"^- (\S+) \[", user, re.MULTILINE)  # any rendered member line
+    ids = ids or re.findall(
+        r"^- (\S+) \[", user, re.MULTILINE
+    )  # any rendered member line
     member = ids[0]
     return CommunityReport(
         title=f"Report {cu}",
@@ -648,25 +650,39 @@ def test_large_level0_keeps_edges_and_evidence(db, settings, caplog):
     edges, docs = rest.split("EVIDENCE DOCUMENTS:")
     assert "more omitted" in members and "more omitted" in edges
     assert "Procedure text" in edges and " USES " in edges
-    assert all(f"AA2{i}-100A (202{i})" in docs for i in range(5))  # small section kept whole
-    assert any(BIG in r.getMessage() and "truncated" in r.getMessage() for r in caplog.records)
+    assert all(
+        f"AA2{i}-100A (202{i})" in docs for i in range(5)
+    )  # small section kept whole
+    assert any(
+        BIG in r.getMessage() and "truncated" in r.getMessage() for r in caplog.records
+    )
     # every cited-allowed id comes from a rendered line
-    f = json.loads(db.run("MATCH (c:Community {uid:$u}) RETURN c.findings_json AS f", u=BIG)[0]["f"])
+    f = json.loads(
+        db.run("MATCH (c:Community {uid:$u}) RETURN c.findings_json AS f", u=BIG)[0][
+            "f"
+        ]
+    )
     for x in f:
         assert all(i in user for i in x["cited_ids"])
 
 
 def test_summary_prompt_fits_context_window(db, two_cluster_graph, settings):
-    _set_reported(db, "G0001", [f"Report {i}: " + "espionage activity " * 60 for i in range(30)])
+    _set_reported(
+        db, "G0001", [f"Report {i}: " + "espionage activity " * 60 for i in range(30)]
+    )
     small = settings.model_copy(update={"llm_num_ctx": _WINDOW})
     llm = _Spy({"ReportedSummary": ReportedSummary(summary="ok")})
     assert summarize_reported_activity(db, llm, small) == 1
     (call,) = llm.calls
     assert llm.max_tokens == [SUMMARY_MAX_TOKENS]
-    assert est_tokens(call["system"] + call["user"]) <= _WINDOW - SUMMARY_MAX_TOKENS - 512
+    assert (
+        est_tokens(call["system"] + call["user"]) <= _WINDOW - SUMMARY_MAX_TOKENS - 512
+    )
     assert "Report 0:" in call["user"] and "</reported_descriptions>" in call["user"]
     # the full count is recorded, so the node is not re-summarised next run
-    assert db.run("MATCH (n {uid:'G0001'}) RETURN n.reported_summary_n AS k")[0]["k"] == 30
+    assert (
+        db.run("MATCH (n {uid:'G0001'}) RETURN n.reported_summary_n AS k")[0]["k"] == 30
+    )
 
 
 def _emb(db, uid):
@@ -754,11 +770,16 @@ def test_run_enrich_restores_embeddings_after_failed_embed(
     _set_reported(db, "G0001", ["one report", "two reports"])
     with pytest.raises(RuntimeError, match="embedder down"):
         run_enrich(settings, db, fake_llm_report, _BrokenEmbedder())
-    assert _emb(db, "G0001") is None  # nulled for re-embedding, then the embedder failed
+    assert (
+        _emb(db, "G0001") is None
+    )  # nulled for re-embedding, then the embedder failed
 
     out = run_enrich(settings, db, fake_llm_report, HashEmbedder(32))
     assert out["summaries"] == 0  # already summarised: nothing marks it changed again
     assert _emb(db, "G0001") is not None and out["reembedded"] == 1
-    assert db.run(
-        "MATCH (c:Community) WHERE c.title IS NOT NULL AND c.embedding IS NULL RETURN count(c) AS n"
-    )[0]["n"] == 0
+    assert (
+        db.run(
+            "MATCH (c:Community) WHERE c.title IS NOT NULL AND c.embedding IS NULL RETURN count(c) AS n"
+        )[0]["n"]
+        == 0
+    )

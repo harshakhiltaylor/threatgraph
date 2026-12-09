@@ -31,8 +31,12 @@ def fake_resolve(name: str, type: str, description: str = "") -> Resolution | No
     if label == "Country":
         return Resolution("country:RU", label, "fixed", 1.0)
     method = _METHODS.get((name.casefold(), label), "new")
-    prefix = {"ThreatActor": "ta:", "Software": "sw:", "Campaign": "camp:"}.get(label, "x:")
-    return Resolution(f"{prefix}{slug(name)}", label, method, 1.0 if method != "new" else 0.0)
+    prefix = {"ThreatActor": "ta:", "Software": "sw:", "Campaign": "camp:"}.get(
+        label, "x:"
+    )
+    return Resolution(
+        f"{prefix}{slug(name)}", label, method, 1.0 if method != "new" else 0.0
+    )
 
 
 def ent(name, type, description="d"):
@@ -41,12 +45,18 @@ def ent(name, type, description="d"):
 
 def rel(source, type, target, confidence="high", evidence="e"):
     return ExtractedRelation(
-        source=source, type=type, target=target, evidence=evidence, confidence=confidence
+        source=source,
+        type=type,
+        target=target,
+        evidence=evidence,
+        confidence=confidence,
     )
 
 
 def beh(actor, behavior="exploited a web app", evidence="ev"):
-    return ExtractedBehavior(actor_or_software=actor, behavior=behavior, evidence=evidence)
+    return ExtractedBehavior(
+        actor_or_software=actor, behavior=behavior, evidence=evidence
+    )
 
 
 def ex(entities=(), relations=(), behaviors=()):
@@ -79,14 +89,28 @@ def test_writer_drops_invalid_pairs(chunk_fixture):
             ExtractedEntity(name="healthcare", type="Sector", description=""),
         ],
         relations=[
-            ExtractedRelation(source="healthcare", type="USES", target="APT29", evidence="e", confidence="low"),
-            ExtractedRelation(source="APT29", type="TARGETS", target="healthcare", evidence="e", confidence="high"),
+            ExtractedRelation(
+                source="healthcare",
+                type="USES",
+                target="APT29",
+                evidence="e",
+                confidence="low",
+            ),
+            ExtractedRelation(
+                source="APT29",
+                type="TARGETS",
+                target="healthcare",
+                evidence="e",
+                confidence="high",
+            ),
         ],
         behaviors=[],
     )
     b = extraction_batch(chunk_fixture, e, fake_resolve, [])
     rels = [(e.type, e.src[0], e.dst[0]) for e in b.edges if e.type != "MENTIONS"]
-    assert rels == [("TARGETS", "ThreatActor", "Sector")] and all(e.source == "llm" for e in b.edges)
+    assert rels == [("TARGETS", "ThreatActor", "Sector")] and all(
+        e.source == "llm" for e in b.edges
+    )
 
 
 # --- relation edge details ---
@@ -96,7 +120,10 @@ def test_invalid_pairs_counted_and_relation_props(chunk_fixture):
     st = ExtractionStats()
     e = ex(
         [ent("APT29", "ThreatActor"), ent("healthcare", "Sector", "")],
-        [rel("healthcare", "USES", "APT29", "low"), rel("APT29", "TARGETS", "healthcare", "medium", "ev")],
+        [
+            rel("healthcare", "USES", "APT29", "low"),
+            rel("APT29", "TARGETS", "healthcare", "medium", "ev"),
+        ],
     )
     b = extraction_batch(chunk_fixture, e, fake_resolve, [], stats=st)
     assert st.invalid_pairs == 1
@@ -119,7 +146,9 @@ def test_valid_pair_matrix(chunk_fixture):
             rel("Op Ghost", "EXPLOITS", "CVE-2023-42793"),
             rel("Op Ghost", "ATTRIBUTED_TO", "APT29"),
             rel("APT29", "ORIGINATES_FROM", "Russia"),
-            rel("Cobalt Strike", "TARGETS", "Russia"),  # software cannot TARGET: invalid
+            rel(
+                "Cobalt Strike", "TARGETS", "Russia"
+            ),  # software cannot TARGET: invalid
             rel("APT29", "ATTRIBUTED_TO", "Op Ghost"),  # wrong direction: invalid
         ],
     )
@@ -136,18 +165,31 @@ def test_valid_pair_matrix(chunk_fixture):
 
 
 def test_mentions_to_every_resolved_entity(chunk_fixture):
-    e = ex([ent("APT29", "ThreatActor"), ent("unknown thing", "Tool"), ent("Russia", "Country")])
+    e = ex(
+        [
+            ent("APT29", "ThreatActor"),
+            ent("unknown thing", "Tool"),
+            ent("Russia", "Country"),
+        ]
+    )
     b = extraction_batch(chunk_fixture, e, fake_resolve, [])
     ms = sorted(x.dst for x in b.edges if x.type == "MENTIONS")
     assert ms == [("Country", "country:RU"), ("ThreatActor", "ta:apt29")]
-    assert all(x.src == ("Chunk", chunk_fixture.uid) and x.source == "llm" for x in b.edges)
+    assert all(
+        x.src == ("Chunk", chunk_fixture.uid) and x.source == "llm" for x in b.edges
+    )
 
 
 # --- node rows (F1, F8) ---
 
 
 def test_new_entity_node_props(chunk_fixture):
-    b = extraction_batch(chunk_fixture, ex([ent("Raspberry Robin", "Malware", "a worm")]), fake_resolve, [])
+    b = extraction_batch(
+        chunk_fixture,
+        ex([ent("Raspberry Robin", "Malware", "a worm")]),
+        fake_resolve,
+        [],
+    )
     n = nodes_by_uid(b)["sw:raspberry-robin"]
     assert n.label == "Software"
     assert n.props == {
@@ -159,7 +201,12 @@ def test_new_entity_node_props(chunk_fixture):
 
 
 def test_non_new_emits_only_reported_descriptions(chunk_fixture):
-    e = ex([ent("APT29", "ThreatActor", "Russian SVR actor"), ent("Cozy Bear", "ThreatActor", "same")])
+    e = ex(
+        [
+            ent("APT29", "ThreatActor", "Russian SVR actor"),
+            ent("Cozy Bear", "ThreatActor", "same"),
+        ]
+    )
     nodes = nodes_by_uid(extraction_batch(chunk_fixture, e, fake_resolve, []))
     assert nodes["ta:apt29"].props == {"reported_descriptions": ["Russian SVR actor"]}
     assert nodes["ta:cozy-bear"].props == {"reported_descriptions": ["same"]}
@@ -174,9 +221,14 @@ def test_empty_description_not_appended(chunk_fixture):
 
 
 def test_fixed_resolution_bare_node(chunk_fixture):
-    e = ex([ent("healthcare", "Sector", "hospitals"), ent("Russia", "Country", "origin")])
+    e = ex(
+        [ent("healthcare", "Sector", "hospitals"), ent("Russia", "Country", "origin")]
+    )
     nodes = nodes_by_uid(extraction_batch(chunk_fixture, e, fake_resolve, []))
-    assert nodes["sector:healthcare"].props == {} and nodes["sector:healthcare"].label == "Sector"
+    assert (
+        nodes["sector:healthcare"].props == {}
+        and nodes["sector:healthcare"].label == "Sector"
+    )
     assert nodes["country:RU"].props == {}
 
 
@@ -203,7 +255,12 @@ def test_uses_technique_from_linked_behaviors(chunk_fixture):
 
 def test_behavior_actor_resolved_outside_entities(chunk_fixture):
     b1 = beh("Cobalt Strike", "beacons over HTTPS")
-    b = extraction_batch(chunk_fixture, ex(behaviors=[b1]), fake_resolve, [LinkedBehavior(b1, ["T1071.001"], "")])
+    b = extraction_batch(
+        chunk_fixture,
+        ex(behaviors=[b1]),
+        fake_resolve,
+        [LinkedBehavior(b1, ["T1071.001"], "")],
+    )
     uses = [(x.src, x.dst) for x in b.edges if x.type == "USES"]
     assert uses == [(("Software", "sw:cobalt-strike"), ("Technique", "T1071.001"))]
 
@@ -211,9 +268,13 @@ def test_behavior_actor_resolved_outside_entities(chunk_fixture):
 def test_generic_behavior_actor_skipped(chunk_fixture):
     st = ExtractionStats()
     b1 = beh("the threat actors")
-    b2 = beh("Brand New Gang")  # resolves only as "new" and is not an entity: unresolved
+    b2 = beh(
+        "Brand New Gang"
+    )  # resolves only as "new" and is not an entity: unresolved
     linked = [LinkedBehavior(b1, ["T1190"], ""), LinkedBehavior(b2, ["T1486"], "")]
-    b = extraction_batch(chunk_fixture, ex(behaviors=[b1, b2]), fake_resolve, linked, stats=st)
+    b = extraction_batch(
+        chunk_fixture, ex(behaviors=[b1, b2]), fake_resolve, linked, stats=st
+    )
     assert [x for x in b.edges if x.type == "USES"] == []
     assert st.dropped_generic_behavior == 2
 
@@ -235,7 +296,9 @@ def test_technique_named_tool_skipped(chunk_fixture):
         technique_names=frozenset({"powershell"}),
     )
     assert "sw:powershell" not in nodes_by_uid(b)
-    assert all(x.dst[1] != "sw:powershell" and x.src[1] != "sw:powershell" for x in b.edges)
+    assert all(
+        x.dst[1] != "sw:powershell" and x.src[1] != "sw:powershell" for x in b.edges
+    )
     assert st.skipped_technique_named_tool == 1
 
 
@@ -244,8 +307,18 @@ def test_technique_named_tool_skipped(chunk_fixture):
 
 @pytest.mark.parametrize(
     "heading",
-    ["Trademark Recognition", "DISCLAIMER", "Acknowledgements", "References", "Resources",
-     "Contact Information", "Revisions", "About This Document", "Purpose", "Additional Resources"],
+    [
+        "Trademark Recognition",
+        "DISCLAIMER",
+        "Acknowledgements",
+        "References",
+        "Resources",
+        "Contact Information",
+        "Revisions",
+        "About This Document",
+        "Purpose",
+        "Additional Resources",
+    ],
 )
 def test_skip_headings_match(heading):
     assert SKIP_HEADINGS.search(heading)
@@ -253,18 +326,29 @@ def test_skip_headings_match(heading):
 
 @pytest.mark.parametrize(
     "heading",
-    ["Technical Details", "Initial Access", "Mitigations",
-     "Appendix: Patch Information and Additional Resources for Top Exploited Vulnerabilities",
-     "Resource Development"],
+    [
+        "Technical Details",
+        "Initial Access",
+        "Mitigations",
+        "Appendix: Patch Information and Additional Resources for Top Exploited Vulnerabilities",
+        "Resource Development",
+    ],
 )
 def test_skip_headings_keep_content(heading):
     assert not SKIP_HEADINGS.search(heading)
 
 
 def test_pick_describes_most_mentions_then_smallest_uid():
-    counts = {("ThreatActor", "ta:zeta"): 3, ("Campaign", "C0024"): 3, ("ThreatActor", "G0016"): 1}
+    counts = {
+        ("ThreatActor", "ta:zeta"): 3,
+        ("Campaign", "C0024"): 3,
+        ("ThreatActor", "G0016"): 1,
+    }
     assert pick_describes(counts) == ("Campaign", "C0024")
-    assert pick_describes({("ThreatActor", "G0016"): 2, ("Campaign", "C0024"): 1}) == ("ThreatActor", "G0016")
+    assert pick_describes({("ThreatActor", "G0016"): 2, ("Campaign", "C0024"): 1}) == (
+        "ThreatActor",
+        "G0016",
+    )
     assert pick_describes({}) is None
 
 
@@ -282,7 +366,12 @@ def test_set_prf_pred_without_gold_has_zero_precision():
 
 
 def test_new_resolution_with_existing_uid_only_appends_description(chunk_fixture):
-    e = ex([ent("Raspberry Robin", "Malware", "a worm"), ent("PowerShell", "Tool", "shell")])
+    e = ex(
+        [
+            ent("Raspberry Robin", "Malware", "a worm"),
+            ent("PowerShell", "Tool", "shell"),
+        ]
+    )
     b = extraction_batch(
         chunk_fixture,
         e,
@@ -309,11 +398,18 @@ def test_transport_failures_only():
     from src.llm import LLMFailure
 
     assert is_transport_failure(LLMFailure("timeout", "ConnectError: refused"))
-    assert is_transport_failure(LLMFailure("http_error", "HTTP 500: model runner crashed"))
+    assert is_transport_failure(
+        LLMFailure("http_error", "HTTP 500: model runner crashed")
+    )
     assert is_transport_failure(LLMFailure("http_error", "malformed Ollama reply: x"))
-    assert not is_transport_failure(LLMFailure("http_error", "HTTP 400: context length exceeded"))
-    assert not is_transport_failure(LLMFailure("http_error", "HTTP 413: payload too large"))
+    assert not is_transport_failure(
+        LLMFailure("http_error", "HTTP 400: context length exceeded")
+    )
+    assert not is_transport_failure(
+        LLMFailure("http_error", "HTTP 413: payload too large")
+    )
     # 404: model not pulled / wrong endpoint fails the whole run
-    assert is_transport_failure(LLMFailure("http_error", 'HTTP 404: {"error":"model not found"}'))
+    assert is_transport_failure(
+        LLMFailure("http_error", 'HTTP 404: {"error":"model not found"}')
+    )
     assert not is_transport_failure(LLMFailure("invalid_json", "bad"))
-

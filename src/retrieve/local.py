@@ -99,10 +99,14 @@ def local_context(
     seed_set = {r["uid"] for r in found}
     seed_eids = [r["eid"] for r in found]
 
-    one, evidence, reach, nb_eids = _collect(db.run_read(_EDGES_Q, eids=seed_eids), set())
+    one, evidence, reach, nb_eids = _collect(
+        db.run_read(_EDGES_Q, eids=seed_eids), set()
+    )
     ordered = _rank(one)
     if hops == 2 and max_neighbors and len(ordered) < max_facts:
-        top = sorted((u for u in reach if u not in seed_set), key=lambda u: (-reach[u], u))
+        top = sorted(
+            (u for u in reach if u not in seed_set), key=lambda u: (-reach[u], u)
+        )
         top = top[:max_neighbors]
         if top:
             top_eids = [nb_eids[u] for u in top]
@@ -115,7 +119,9 @@ def local_context(
     chunks: list[str] = []
     for key in kept:
         chunks.extend(evidence.get(key, []))
-    chunks.extend(r["uid"] for r in db.run_read(_MENTIONS_Q, eids=seed_eids, n=MAX_CHUNKS))
+    chunks.extend(
+        r["uid"] for r in db.run_read(_MENTIONS_Q, eids=seed_eids, n=MAX_CHUNKS)
+    )
     return GraphContext(
         facts=[one[k] for k in kept],
         chunk_uids=list(dict.fromkeys(chunks))[:MAX_CHUNKS],

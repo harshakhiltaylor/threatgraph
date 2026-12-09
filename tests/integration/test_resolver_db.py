@@ -30,23 +30,40 @@ def _load(db, shared=SHARED):
         GraphBatch(
             [
                 NodeRow(
-                    "ThreatActor", "ta:one", {"name": "Nightfall Mirage", "description": shared}
+                    "ThreatActor",
+                    "ta:one",
+                    {"name": "Nightfall Mirage", "description": shared},
                 ),
-                NodeRow("ThreatActor", "ta:two", {"name": "Dusk Harbor", "description": shared}),
-                NodeRow("ThreatActor", "ta:far", {"name": "Far Away", "description": OTHER}),
+                NodeRow(
+                    "ThreatActor",
+                    "ta:two",
+                    {"name": "Dusk Harbor", "description": shared},
+                ),
+                NodeRow(
+                    "ThreatActor", "ta:far", {"name": "Far Away", "description": OTHER}
+                ),
             ],
             [],
         ),
     )
     embed_nodes(db, HashEmbedder(32), ["ThreatActor"])
-    db.run("MATCH (n:ThreatActor {uid:'ta:two'}) DETACH DELETE n")  # leave one near node
+    db.run(
+        "MATCH (n:ThreatActor {uid:'ta:two'}) DETACH DELETE n"
+    )  # leave one near node
 
 
 def _restore_two(db):
     load_batch(
         db,
         GraphBatch(
-            [NodeRow("ThreatActor", "ta:two", {"name": "Dusk Harbor", "description": SHARED})], []
+            [
+                NodeRow(
+                    "ThreatActor",
+                    "ta:two",
+                    {"name": "Dusk Harbor", "description": SHARED},
+                )
+            ],
+            [],
         ),
     )
     embed_nodes(db, HashEmbedder(32), ["ThreatActor"])
