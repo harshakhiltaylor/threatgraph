@@ -73,6 +73,12 @@ def md_escape(text: Any) -> str:
     return _MD_SPECIAL.sub(r"\\\1", str(text))
 
 
+def citations_caption(citations: list[str]) -> str:
+    """Caption listing citation keys. Keys come from model output, so every markdown special
+    (backticks included) is escaped rather than wrapping them in code spans."""
+    return "Citations: " + ", ".join(md_escape(c) for c in citations)
+
+
 _CDN_LINK = re.compile(r"<link\b[^>]*\bhref=[\"']https?://[^>]*>", re.IGNORECASE | re.DOTALL)
 _CDN_SCRIPT = re.compile(
     r"<script\b[^>]*\bsrc=[\"']https?://[^>]*>\s*</script>", re.IGNORECASE | re.DOTALL

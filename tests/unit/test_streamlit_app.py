@@ -111,3 +111,11 @@ def test_ask_failure_shows_error_not_traceback(app):
     at.button[0].click().run()
     assert not at.exception
     assert any("RuntimeError" in e.value for e in at.error)
+
+
+def test_citations_caption_escapes_backticks():
+    from app.components import citations_caption
+
+    out = citations_caption(["F1", "C:doc:A#3", "x`**bold**`"])
+    assert "`" not in out.replace("\\`", "")
+    assert "\\`" in out and "\\*\\*bold" in out

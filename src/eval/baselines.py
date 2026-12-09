@@ -47,7 +47,9 @@ _REFUSAL_RE = re.compile(
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 
 
-def detect_abstention(text: str) -> bool:
+def detect_abstention(text: str, question: str = "") -> bool:
+    """IDs that the question itself names do not count against abstaining (a refusal may
+    echo them)."""
     t = (text or "").strip()
     if not t or t == ABSTAIN_TEXT:
         return True
@@ -55,7 +57,7 @@ def detect_abstention(text: str) -> bool:
     return (
         bool(_REFUSAL_RE.search(first))
         and len(t.split()) <= _SHORT_WORDS
-        and not all_ids(t)
+        and not (all_ids(t) - all_ids(question))
     )
 
 
@@ -112,7 +114,7 @@ class ClosedBook:
         try:
             raw = self.llm.text(system=CLOSED_BOOK_SYSTEM, user=question, role="answer")
             text = (raw or "").strip()
-            abstained = detect_abstention(text)
+            abstained = detect_abstention(text, question)
             if not text:
                 text = ABSTAIN_TEXT
         except LLMFailure as e:

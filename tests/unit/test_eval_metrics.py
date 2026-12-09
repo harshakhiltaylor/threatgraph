@@ -462,3 +462,10 @@ def test_judge_prompts_strip_judge_delimiter_lookalikes(settings):
         for tag in ("answer_a", "answer_b"):
             assert len(re.findall(rf"</?{tag}\s*>", c["user"], re.IGNORECASE)) == 2
         assert len(re.findall(r"</?(answer|context)\s*>", c["user"], re.IGNORECASE)) == 0
+
+
+def test_detect_abstention_ignores_ids_echoed_from_question():
+    assert detect_abstention("I can't answer what T1190 is.", "What is T1190?")
+    assert not detect_abstention("I can't answer what T1190 is.")  # no question: ID counts
+    # an ID the question did not mention still marks an attempt
+    assert not detect_abstention("I can't be sure, but G0016 uses T1190.", "What is T1190?")

@@ -10,7 +10,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import streamlit as st
-import streamlit.components.v1 as stc
 
 from app import components
 from app.components import md_escape
@@ -91,7 +90,7 @@ def tab_ask(svc) -> None:
         return
     st.markdown(components.safe_answer_markdown(res.answer.text))
     if res.answer.citations:
-        st.caption("Citations: " + ", ".join(f"`{c}`" for c in res.answer.citations))
+        st.caption(components.citations_caption(res.answer.citations))
     if res.answer.invalid_citations:
         st.warning(
             "Invalid citations: " + md_escape(", ".join(res.answer.invalid_citations))
@@ -105,7 +104,7 @@ def tab_ask(svc) -> None:
         st.code("\n".join(res.retrieval.trace) or "(empty)")
         st.write(f"Timing: total {res.elapsed_ms} ms, LLM {res.llm_seconds:.1f} s")
         if st.session_state.get("ask_html"):
-            stc.html(st.session_state["ask_html"], height=500, scrolling=True)
+            st.iframe(st.session_state["ask_html"], height=500)
     if res.navigator is not None:
         st.download_button(
             "Download ATT&CK Navigator layer",

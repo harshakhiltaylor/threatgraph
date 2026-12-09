@@ -1,4 +1,5 @@
 import json
+import subprocess
 from collections import Counter
 from pathlib import Path
 
@@ -89,9 +90,29 @@ def test_technique_gold_missing(tmp_settings):
         technique_gold(tmp_settings)
 
 
-BUNDLE = Path(
-    "/Users/harshtailor/Desktop/graph-rag/data/raw/attack/2026-12-04/enterprise-attack-20.1.json"
-)
+def _find_bundle() -> Path | None:
+    """The ATT&CK bundle under ``<repo>/data/raw/attack/*/`` (or ``Settings.data_dir``, which
+    ``TG_DATA_DIR`` overrides), else the main checkout's data dir when run from a worktree."""
+    from src.config import Settings
+
+    root = Path(__file__).resolve().parents[2]
+    dirs = [root / Settings().data_dir, root / "data"]
+    try:
+        common = subprocess.run(
+            ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+            cwd=root, capture_output=True, text=True, timeout=10, check=True,
+        ).stdout.strip()
+        dirs.append(Path(common).parent / "data")
+    except (OSError, subprocess.SubprocessError):
+        pass
+    for d in dirs:
+        found = sorted(d.glob("raw/attack/*/enterprise-attack-*.json"))
+        if found:
+            return found[-1]
+    return None
+
+
+BUNDLE = _find_bundle()
 _TYPE_BY_PREFIX = {
     "G": "intrusion-set",
     "S": ("malware", "tool"),
@@ -126,8 +147,8 @@ _QUESTION_NAME = {
 def test_handwritten_gold_ids_match_attack_bundle():
     """Guards hand edits: each ATT&CK gold ID exists, is live, and is the entity the question
     names (by object name or alias)."""
-    if not BUNDLE.exists():
-        pytest.skip("ATT&CK bundle not present")
+    if BUNDLE is None:
+        pytest.skip("no ATT&CK bundle at <repo>/data/raw/attack/*/enterprise-attack-*.json")
     objs: dict[str, list[dict]] = {}
     for o in json.loads(BUNDLE.read_text(encoding="utf-8"))["objects"]:
         for ref in o.get("external_references", []):
