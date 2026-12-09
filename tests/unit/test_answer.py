@@ -175,3 +175,21 @@ def test_answer_context_budget_fits_num_ctx(settings):
     assert answer_context_budget(tiny, q) < b
     none = settings.model_copy(update={"llm_num_ctx": 1000})
     assert answer_context_budget(none, q) == 0
+
+
+def test_answer_normalises_names_from_context_map(settings, caplog):
+    llm = FakeLLM({"answer": "G0035 (APT29/SUNBURST) acted [F1]."})
+    ctx = Context([ContextItem("F1", "fact", "x", {"G0035"})], False, [])
+    ctx.names = {"G0035": ("Dragonfly", set())}
+    with caplog.at_level(logging.INFO):
+        a = answer(llm, settings, "q", ctx, QType.PROFILE)
+    assert a.text == "G0035 (Dragonfly) acted [F1]."
+    assert a.name_fixes and a.citations == ["F1"]
+    assert any("G0035" in r.getMessage() for r in caplog.records)
+
+
+def test_answer_names_param_overrides(settings):
+    llm = FakeLLM({"answer": "G0035 (X) [F1]."})
+    a = answer(llm, settings, "q", _ctx(ContextItem("F1", "fact", "x")), QType.PROFILE,
+               names={"G0035": ("Dragonfly", set())})
+    assert a.text == "G0035 (Dragonfly) [F1]."

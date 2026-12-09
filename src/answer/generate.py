@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 
 from src.answer.citations import check_citations, log_unsupported_ids, strip_invalid
+from src.answer.names import NameMap, normalize_id_names
 from src.config import Settings
 from src.graph.reports import est_tokens
 from src.llm import LLM, LLMFailure
 from src.retrieve.context import Context, neutralise, render
 from src.retrieve.query_analysis import QType
+
+log = logging.getLogger(__name__)
 
 ABSTAIN_TEXT = "I don't have enough information in the ThreatGraph knowledge base to answer that."
 
@@ -77,6 +81,7 @@ class Answer:
     abstained: bool = False
     invalid_citations: list[str] = field(default_factory=list)
     model: str = ""
+    name_fixes: list[str] = field(default_factory=list)
 
 
 def build_user_prompt(question: str, ctx: Context, qtype: QType | None) -> str:
@@ -88,7 +93,14 @@ def build_user_prompt(question: str, ctx: Context, qtype: QType | None) -> str:
     return f"{head}\n\nQuestion type: {qtype.value} — {hint}"
 
 
-def answer(llm: LLM, settings: Settings, question: str, ctx: Context, qtype: QType | None) -> Answer:
+def answer(
+    llm: LLM,
+    settings: Settings,
+    question: str,
+    ctx: Context,
+    qtype: QType | None,
+    names: NameMap | None = None,
+) -> Answer:
     """Generate a cited answer. Empty context abstains without an LLM call; an LLM failure
     abstains with a note; invalid ``[key]`` markers are removed from the text."""
     model = settings.model_for("answer")
@@ -111,4 +123,14 @@ def answer(llm: LLM, settings: Settings, question: str, ctx: Context, qtype: QTy
     valid, invalid = check_citations(text, ctx)
     text = strip_invalid(text, invalid)
     log_unsupported_ids(text, ctx)
-    return Answer(text=text, citations=valid, abstained=False, invalid_citations=invalid, model=model)
+    text, fixes = normalize_id_names(text, names if names is not None else ctx.names)
+    for f in fixes:
+        log.info("name fix: %s", f)
+    return Answer(
+        text=text,
+        citations=valid,
+        abstained=False,
+        invalid_citations=invalid,
+        model=model,
+        name_fixes=fixes,
+    )

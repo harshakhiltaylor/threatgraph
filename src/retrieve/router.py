@@ -66,8 +66,9 @@ from typing import TYPE_CHECKING, Any
 from neo4j.exceptions import Neo4jError
 
 from src.answer.generate import answer_context_budget
+from src.answer.names import annotate_row_ids, fetch_names
 from src.corpus.chunk import approx_tokens
-from src.ids import id_kind
+from src.ids import all_ids, id_kind
 from src.llm import LLMFailure
 from src.retrieve.context import (
     SECTION_OF,
@@ -284,6 +285,7 @@ class Retriever:
             budget_tokens=budget,
             notes=notes_for(a),
         )
+        self._ground_names(ctx)
         trace.append(budget_line(ctx, budget))
         sub = {u for it in ctx.items if it.kind in ("fact", "row") for u in it.ids}
         return RetrievalResult(
@@ -295,6 +297,22 @@ class Retriever:
             technique_uids={u for u in sub if _TECHNIQUE_RE.fullmatch(u)},
             elapsed_ms=int((time.perf_counter() - t0) * 1000),
         )
+
+    def _ground_names(self, ctx: Context) -> None:
+        """One batched name lookup for every canonical ID in the context: sets ``ctx.names``
+        and writes ``(Name)`` after bare IDs in Text2Cypher rows. Failure leaves the
+        context as it was."""
+        ids: set[str] = set()
+        for it in ctx.items:
+            ids |= it.ids | all_ids(it.text)
+        try:
+            ctx.names = fetch_names(self.db, ids)
+        except _CAUGHT as e:
+            log.warning("name lookup failed: %s", e)
+            return
+        for it in ctx.items:
+            if it.kind == "row":
+                it.text = annotate_row_ids(it.text, ctx.names)
 
     # -- shared steps ----------------------------------------------------------------------
 

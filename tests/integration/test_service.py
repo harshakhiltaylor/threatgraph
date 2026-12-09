@@ -172,3 +172,22 @@ def test_cloud_refused_for_every_model_field(db_settings, db, field):
     s = db_settings.model_copy(update={field: "x:cloud"})
     with pytest.raises(RuntimeError, match=field):
         ThreatGraphService(s, fake=True, db=db)
+
+
+def test_service_corrects_wrong_name_for_id(small_graph, db_settings):
+    def respond(system, user, schema):
+        if schema is not None:
+            from src.llm import LLMFailure
+
+            return LLMFailure("invalid_json", "no structured output")
+        return "G0001 (Totally Wrong/SUNBURST) uses T1190 (Exploitation for Privilege Escalation) [F1]."
+
+    with ThreatGraphService(
+        db_settings, llm=FakeLLM(respond), embedder=HashEmbedder(32), reranker=OverlapReranker()
+    ) as svc:
+        r = svc.ask("What is G0001?")
+    ctx = r.retrieval.context
+    assert ctx.names["G0001"][0] == "APT29"
+    assert "G0001 (APT29)" in r.answer.text
+    assert "T1190 (Exploit Public-Facing Application)" in r.answer.text
+    assert len(r.answer.name_fixes) == 2

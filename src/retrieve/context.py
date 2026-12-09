@@ -93,6 +93,8 @@ class Context:
     items: list[ContextItem] = field(default_factory=list)
     empty: bool = True
     notes: list[str] = field(default_factory=list)
+    # uid -> (name, aliases) for the IDs in the items; filled by the router, used by answer().
+    names: dict[str, tuple[str, set[str]]] = field(default_factory=dict)
 
 
 def _report_item(r: dict) -> ContextItem:
