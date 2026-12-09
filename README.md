@@ -134,17 +134,57 @@ Systems:
 
 Metrics: set precision / recall / F1 against gold answers, recall@5, recall@10, MRR, LLM-judge correctness / faithfulness / relevance, abstention accuracy on unanswerable questions, false-abstain rate on answerable ones, LLM seconds and mean latency.
 
-> Pending: results from the first full `tg eval --limit 100` run will be pasted here.
+First full run: `tg eval --limit 100` on `qwen3.5:9b` (local Ollama), 100 QA items (stratified over 10 templates, including 10 handwritten and 6 unanswerable), 10 global questions, 2026-12-09. Raw rows: `eval/results/<timestamp>/results.jsonl`; tables: `summary.md`.
+
+**QA (100 items)**
+
+| system | F1 | R@5 | R@10 | MRR | judge correctness (1-5) | judge faithfulness | judge relevance | abstain acc (unanswerable) | false abstain (answerable) | mean latency |
+|---|---|---|---|---|---|---|---|---|---|---|
+| closed_book | 0.047 | - | - | - | 1.27 | - | 3.13 | 0.000 | 0.000 | 20.1 s |
+| vector_rag | 0.026 | 0.000* | 0.000* | 0.000* | 2.57 | 4.80 | 4.25 | 0.000 | 0.000 | 20.1 s |
+| t2c_only | 0.277 | 0.217 | 0.243 | 0.598 | 2.60 | 5.00 | 4.21 | 1.000 | 0.372 | 7.9 s |
+| **full** | **0.429** | **0.481** | **0.544** | **0.751** | **3.57** | 4.84 | **4.72** | 0.667 | 0.117 | 21.0 s |
+
+\* `vector_rag` context items are chunks, which carry chunk IDs, not entity IDs, so entity-level recall@k and MRR are 0 by construction for it.
+
+What it shows:
+
+- The graph matters. `full` beats the LLM alone (`closed_book`) by about 9x on answer F1 and by 2.3 points on judged correctness, and beats plain chunk RAG on both.
+- Text2Cypher alone is precise but brittle: it abstains on 37% of answerable questions. `full` cuts that to 12%.
+- `full` is strongest where the answer is a graph walk: `cve_enables` F1 0.84, `technique_detection_gap` 0.62, `actor_techniques_mitigated` 0.57, `cve_weakness` 0.68 (judge correctness 4.7-5.0 on all four).
+- Weak spots: `actor_alias` ("Which group is also known as X?": F1 0 for every system; `full` abstains on 64% of them, so alias lookup on the question path needs work), `kev_ransomware_vendor` (0.20, below `t2c_only` 0.47) and `org_kev_recent` (0.28, low recall on long lists).
+
+**Global (10 questions, pairwise vs `vector_rag`, win rate; ties 0.5)**
+
+| comprehensiveness | diversity | empowerment | directness |
+|---|---|---|---|
+| 0.30 | 0.25 | 0.25 | 0.30 |
+
+Community-report global search loses to plain chunk RAG on corpus-wide questions in this run. Treat global search as experimental.
+
+**Extraction (95 documents with CTID gold, micro-averaged)**
+
+| variant | P | R | F1 |
+|---|---|---|---|
+| combined | 0.520 | 0.679 | 0.589 |
+| llm_only | 0.317 | 0.286 | 0.301 |
+| regex_only | 0.968 | 0.630 | 0.763 |
+
+The LLM adds recall (0.63 to 0.68) but costs precision, so combined F1 is below regex alone. Non-literal recall (techniques never named by ID in the text) is 0.118.
+
+**Entity resolution (290 held-out aliases)**
+
+Accuracy 0.055 (16 of 290 correct). Methods used: 14 by ID, 4 by fuzzy match, 272 resolved as new. This suite disables the vector and LLM steps to avoid leakage, so it measures exact, ID and fuzzy matching only. Unseen aliases need the vector or LLM step.
 
 ## Run times
 
 Measured: full extraction over 177 CISA advisories (2,075 chunks) on `qwen3.5:9b` through local Ollama took about 15 s per chunk on average, of which about 9.7 s is the LLM extract call. That is roughly 8 to 9 hours of LLM time (derived: 2,075 chunks x ~15 s = ~8.6 h) on an Apple-silicon Mac with 16 GB RAM. The pace slowed under RAM contention.
 
-> Pending: `tg enrich` run time.
+Measured: `tg enrich` (Leiden communities, 141 community reports, 583 entity summaries, re-embedding) took 3,375 s (about 56 min). A later `tg update` that regenerated 25 stale reports took 359 s.
 
-> Pending: per-query `tg ask` latency.
+Measured: `tg ask` with the `full` pipeline averaged 21.0 s per question over the 100 eval items (`t2c_only` 7.9 s). Retrieval itself is about 0.2 s; the rest is LLM generation. Repeated questions hit the local LLM cache and return in under 1 s.
 
-> Pending: `tg eval` run time.
+Measured: `tg eval --limit 100` (four systems, LLM judge, ten pairwise global questions) took 2 h 48 min wall time, of which 8,890 s was LLM time.
 
 Total cost: **$0**. Everything runs locally with no paid APIs.
 
