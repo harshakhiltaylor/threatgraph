@@ -20,6 +20,11 @@ NameMap = dict[str, tuple[str, set[str]]]
 
 _NAMES_Q = "MATCH (n) WHERE n.uid IN $ids RETURN n.uid AS uid, n.name AS name, n.aliases AS aliases"
 _MAX_IDS = 500
+_BY_NAME_Q = (
+    "MATCH (n) WHERE toLower(n.name) IN $names "
+    "OR any(a IN coalesce(n.aliases, []) WHERE toLower(a) IN $names) "
+    "RETURN n.uid AS uid, n.name AS name, n.aliases AS aliases LIMIT 500"
+)
 
 _ID_ALT = "|".join(p.pattern for p in ID_PATTERNS.values())
 # Every ID pattern already carries its own alnum look-behind/ahead; a single case-insensitive group.
@@ -34,16 +39,15 @@ _ID_NAME_RE = re.compile(
 )
 _ANY_ID_RE = re.compile(_ID)
 _SEP_RE = re.compile(r"\s*(?:,|/|&|\band\b|\bor\b)\s*", re.IGNORECASE)
-_LEAD_FILLER = {
-    "the", "a", "an", "actor", "group", "threat", "malware", "tool", "technique", "software",
-    "campaign", "mitigation", "vulnerability", "tactic", "attacker", "apt",
-}  # fmt: skip
 
 
 def fetch_names(db: GraphDB, ids: Iterable[str]) -> NameMap:
     """One batched read: ``uid -> (name, aliases)`` for the canonical IDs in ``ids``
     (others are dropped before the query). Nodes with no usable name are omitted."""
-    wanted = sorted({u for u in ids if id_kind(u) is not None})[:_MAX_IDS]
+    wanted = sorted({u for u in ids if id_kind(u) is not None})
+    if len(wanted) > _MAX_IDS:
+        log.warning("name lookup truncated: %d IDs, keeping %d", len(wanted), _MAX_IDS)
+        wanted = wanted[:_MAX_IDS]
     if not wanted:
         return {}
     out: NameMap = {}
@@ -60,24 +64,113 @@ def _accepted(uid: str, names: NameMap) -> set[str]:
     return {n for n in (normalize_name(x) for x in (name, *aliases)) if n}
 
 
-def _ok_unit(unit: str, ok: set[str]) -> bool:
-    words = unit.split()
-    return any(normalize_name(" ".join(words[i:])) in ok for i in range(len(words)))
+def _index(names: NameMap) -> dict[str, set[str]]:
+    """normalised name or alias -> the uids that carry it."""
+    idx: dict[str, set[str]] = {}
+    for uid in names:
+        for n in _accepted(uid, names):
+            idx.setdefault(n, set()).add(uid)
+    return idx
 
 
-def _ok_parenthetical(content: str, ok: set[str]) -> bool:
-    if normalize_name(content) in ok:
-        return True
-    return any(normalize_name(p) in ok for p in _SEP_RE.split(content) if p.strip())
+def _other_entity(norm: str, uid: str, idx: dict[str, set[str]]) -> str | None:
+    """The one different, same-kind uid that owns ``norm``; None when it is no entity name,
+    belongs to ``uid`` too, is ambiguous (several uids) or is another kind of entity (a
+    tactic called "Impact" is not a technique confusion)."""
+    uids = idx.get(norm)
+    if not uids or uid in uids or len(uids) > 1:
+        return None
+    (other,) = uids
+    return other if id_kind(other) == id_kind(uid) else None
+
+
+def _lead(content: str) -> str:
+    return re.split(r"[/,]", content, maxsplit=1)[0].strip()
+
+
+def _name_candidate(name_text: str) -> list[str]:
+    """Words of the name written before ``(ID)``: after any other ID and after the last
+    separator ("A and B (ID)" -> B)."""
+    words = name_text.split()
+    for i in range(len(words) - 1, -1, -1):
+        if _ANY_ID_RE.fullmatch(words[i]):
+            words = words[i + 1 :]
+            break
+    cand = " ".join(words)
+    seps = list(_SEP_RE.finditer(cand))
+    return (cand[seps[-1].end() :] if seps else cand).split()
+
+
+_FENCE_RE = re.compile(r"```.*?```", re.DOTALL)
+_LINK_RE = re.compile(r"\[[^\]\n]*\]\([^)\n]*\)")
+_CODE_RE = re.compile(r"`[^`\n]+`")
+
+
+def _segments(text: str) -> list[tuple[str, bool]]:
+    """Split into ``(chunk, protected)``: code fences, markdown links and inline code
+    spans are protected, except a code span that is just one canonical ID."""
+    spans: list[tuple[int, int]] = []
+    for rx in (_FENCE_RE, _LINK_RE, _CODE_RE):
+        for m in rx.finditer(text):
+            if rx is _CODE_RE and id_kind(m.group(0).strip("`")) is not None:
+                continue
+            if not any(a < m.end() and m.start() < b for a, b in spans):
+                spans.append((m.start(), m.end()))
+    spans.sort()
+    out, pos = [], 0
+    for a, b in spans:
+        out += [(text[pos:a], False), (text[a:b], True)]
+        pos = b
+    out.append((text[pos:], False))
+    return [(t, p) for t, p in out if t]
+
+
+def candidate_names(text: str, limit: int = 100) -> list[str]:
+    """Lower-cased name strings written next to IDs in ``text`` (leading parenthetical
+    segments and the word suffixes before ``(ID)``), for one batched lookup."""
+    out: dict[str, None] = {}
+    for chunk, protected in _segments(text):
+        if protected:
+            continue
+        for m in _ID_NAME_RE.finditer(chunk):
+            out[_lead(m.group("name")).lower()] = None
+        for m in _NAME_ID_RE.finditer(chunk):
+            w = _name_candidate(m.group("name"))
+            for i in range(len(w)):
+                out[" ".join(w[i:]).lower()] = None
+    return [c for c in out if c][:limit]
+
+
+def fetch_by_names(db: GraphDB, candidates: Iterable[str]) -> NameMap:
+    """One bounded read: entities whose name or alias (lower-cased) is in ``candidates``.
+    A name-or-alias scan over ~15k nodes, read-only with the default timeout."""
+    wanted = sorted({c for c in candidates if c})[:100]
+    if not wanted:
+        return {}
+    out: NameMap = {}
+    for r in db.run_read(_BY_NAME_Q, names=wanted):
+        name = r.get("name")
+        if r.get("uid") and isinstance(name, str) and name.strip():
+            out[r["uid"]] = (
+                name,
+                {a for a in (r.get("aliases") or []) if isinstance(a, str)},
+            )
+    return out
 
 
 def normalize_id_names(text: str, names: NameMap) -> tuple[str, list[str]]:
-    """Fix names written next to a known canonical ID (``Name (ID)``, ``ID (Name)``,
-    backticked IDs too). A name is kept when it equals the node name or an alias
-    (case-insensitive, after ``normalize_name``); otherwise it becomes the canonical name.
-    IDs missing from ``names`` are never touched. Returns ``(text, corrections)``."""
+    """Rewrite only cross-entity name confusions next to a canonical ID.
+
+    ``ID (Name)``: the leading ``/``- or ``,``-separated segment is replaced (with the
+    whole parenthetical) by the ID's canonical name when it is the name or alias of one
+    different entity of the same kind. ``Name (ID)`` likewise rewrites the matching word
+    suffix. Glosses (CVSS, counts, countries, abbreviations) and ambiguous names are left
+    alone, as are code fences, inline code (except a lone backticked ID) and link labels.
+    ``names`` must also hold the other entities worth recognising. Returns
+    ``(text, corrections)``."""
     if not names:
         return text, []
+    idx = _index(names)
     fixes: list[str] = []
 
     def id_name(m: re.Match[str]) -> str:
@@ -85,10 +178,15 @@ def normalize_id_names(text: str, names: NameMap) -> tuple[str, list[str]]:
         content = m.group("name").strip()
         if uid not in names or _ANY_ID_RE.search(content):
             return m.group(0)
-        if _ok_parenthetical(content, _accepted(uid, names)):
+        lead = _lead(content)
+        norm = normalize_name(lead)
+        if not norm or norm in _accepted(uid, names):
+            return m.group(0)
+        other = _other_entity(norm, uid, idx)
+        if other is None:
             return m.group(0)
         canon = names[uid][0]
-        fixes.append(f"{uid}: {content!r} -> {canon!r}")
+        fixes.append(f"{uid}: {lead!r} (is {other}) -> {canon!r}")
         bt = m.group("bt")
         return f"{bt}{m.group('id')}{bt}{m.group('gap')}({canon})"
 
@@ -96,32 +194,29 @@ def normalize_id_names(text: str, names: NameMap) -> tuple[str, list[str]]:
         uid = m.group("id").upper()
         if uid not in names:
             return m.group(0)
-        words = m.group("name").split()
-        for i in range(len(words) - 1, -1, -1):  # only the words after any other ID
-            if _ANY_ID_RE.fullmatch(words[i]):
-                words = words[i + 1 :]
-                break
-        cand = " ".join(words)
-        if not cand:
+        words = _name_candidate(m.group("name"))
+        ok = _accepted(uid, names)
+        norms = [normalize_name(" ".join(words[i:])) for i in range(len(words))]
+        if any(n in ok for n in norms):
             return m.group(0)
-        seps = list(_SEP_RE.finditer(cand))
-        if seps:
-            cand = cand[seps[-1].end() :]
-        if not cand or _ok_unit(cand, _accepted(uid, names)):
-            return m.group(0)
-        keep = []
-        cw = cand.split()
-        while len(cw) > 1 and cw[0].lower() in _LEAD_FILLER:
-            keep.append(cw.pop(0))
-        canon = names[uid][0]
-        fixes.append(f"{uid}: {' '.join(cw)!r} -> {canon!r}")
-        name_text = m.group("name")
-        start = name_text.rfind(" ".join(cw))
-        return f"{name_text[:start]}{canon}{m.group(0)[len(name_text) :]}"
+        for i, n in enumerate(norms):
+            other = _other_entity(n, uid, idx)
+            if other is None:
+                continue
+            suffix = " ".join(words[i:])
+            name_text = m.group("name")
+            start = name_text.rfind(suffix)
+            canon = names[uid][0]
+            fixes.append(f"{uid}: {suffix!r} (is {other}) -> {canon!r}")
+            return f"{name_text[:start]}{canon}{m.group(0)[len(name_text) :]}"
+        return m.group(0)
 
-    text = _ID_NAME_RE.sub(id_name, text)
-    text = _NAME_ID_RE.sub(name_id, text)
-    return text, fixes
+    parts = []
+    for chunk, protected in _segments(text):
+        if not protected:
+            chunk = _NAME_ID_RE.sub(name_id, _ID_NAME_RE.sub(id_name, chunk))
+        parts.append(chunk)
+    return "".join(parts), fixes
 
 
 def annotate_row_ids(text: str, names: NameMap) -> str:

@@ -11,6 +11,7 @@ from typing import Any, Self
 
 from src.answer.citations import MARKER_RE
 from src.answer.generate import ABSTAIN_TEXT, Answer, answer
+from src.answer.names import candidate_names, fetch_by_names
 from src.answer.navigator import navigator_layer
 from src.config import MODEL_FIELDS, Settings, is_cloud_model
 from src.db import GraphDB
@@ -136,7 +137,14 @@ class ThreatGraphService:
             )
         else:
             t1 = time.perf_counter()
-            ans = answer(self.llm, self.settings, question, r.context, r.analysis.qtype)
+            ans = answer(
+                self.llm,
+                self.settings,
+                question,
+                r.context,
+                r.analysis.qtype,
+                resolve_names=lambda t: fetch_by_names(self.db, candidate_names(t)),
+            )
             llm_seconds = time.perf_counter() - t1
         nav = (
             navigator_layer(

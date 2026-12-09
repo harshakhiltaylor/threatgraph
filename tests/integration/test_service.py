@@ -214,7 +214,7 @@ def test_service_corrects_wrong_name_for_id(small_graph, db_settings):
             from src.llm import LLMFailure
 
             return LLMFailure("invalid_json", "no structured output")
-        return "G0001 (Totally Wrong/SUNBURST) uses T1190 (Exploitation for Privilege Escalation) [F1]."
+        return "G0001 (FIN7/SUNBURST) uses T1190 (Valid Accounts) [F1]."
 
     with ThreatGraphService(
         db_settings,

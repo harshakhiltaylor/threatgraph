@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from src.answer.citations import check_citations, log_unsupported_ids, strip_invalid
@@ -102,6 +103,7 @@ def answer(
     ctx: Context,
     qtype: QType | None,
     names: NameMap | None = None,
+    resolve_names: Callable[[str], NameMap] | None = None,
 ) -> Answer:
     """Generate a cited answer. Empty context abstains without an LLM call; an LLM failure
     abstains with a note; invalid ``[key]`` markers are removed from the text."""
@@ -127,7 +129,16 @@ def answer(
     valid, invalid = check_citations(text, ctx)
     text = strip_invalid(text, invalid)
     log_unsupported_ids(text, ctx)
-    text, fixes = normalize_id_names(text, names if names is not None else ctx.names)
+    known = dict(names if names is not None else ctx.names)
+    if (
+        resolve_names is not None
+    ):  # other entities' names, so confusions can be recognised
+        try:
+            for uid, v in resolve_names(text).items():
+                known.setdefault(uid, v)
+        except Exception as e:  # noqa: BLE001  grounding is best effort
+            log.warning("name resolution failed: %s", e)
+    text, fixes = normalize_id_names(text, known)
     for f in fixes:
         log.info("name fix: %s", f)
     return Answer(

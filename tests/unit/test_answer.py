@@ -213,7 +213,7 @@ def test_answer_context_budget_fits_num_ctx(settings):
 def test_answer_normalises_names_from_context_map(settings, caplog):
     llm = FakeLLM({"answer": "G0035 (APT29/SUNBURST) acted [F1]."})
     ctx = Context([ContextItem("F1", "fact", "x", {"G0035"})], False, [])
-    ctx.names = {"G0035": ("Dragonfly", set())}
+    ctx.names = {"G0035": ("Dragonfly", set()), "G0016": ("APT29", set())}
     with caplog.at_level(logging.INFO):
         a = answer(llm, settings, "q", ctx, QType.PROFILE)
     assert a.text == "G0035 (Dragonfly) acted [F1]."
@@ -222,7 +222,26 @@ def test_answer_normalises_names_from_context_map(settings, caplog):
 
 
 def test_answer_names_param_overrides(settings):
-    llm = FakeLLM({"answer": "G0035 (X) [F1]."})
+    llm = FakeLLM({"answer": "G0035 (APT29) [F1]."})
+    a = answer(
+        llm,
+        settings,
+        "q",
+        _ctx(ContextItem("F1", "fact", "x")),
+        QType.PROFILE,
+        names={"G0035": ("Dragonfly", set()), "G0016": ("APT29", set())},
+    )
+    assert a.text == "G0035 (Dragonfly) [F1]."
+
+
+def test_resolve_names_hook_supplies_foreign_entities(settings):
+    llm = FakeLLM({"answer": "G0035 (APT29) [F1]."})
+    seen = []
+
+    def resolve(text):
+        seen.append(text)
+        return {"G0016": ("APT29", set())}
+
     a = answer(
         llm,
         settings,
@@ -230,5 +249,23 @@ def test_answer_names_param_overrides(settings):
         _ctx(ContextItem("F1", "fact", "x")),
         QType.PROFILE,
         names={"G0035": ("Dragonfly", set())},
+        resolve_names=resolve,
     )
-    assert a.text == "G0035 (Dragonfly) [F1]."
+    assert a.text == "G0035 (Dragonfly) [F1]." and seen
+
+
+def test_resolve_names_failure_is_ignored(settings):
+    def boom(text):
+        raise RuntimeError("db down")
+
+    llm = FakeLLM({"answer": "G0035 (APT29) [F1]."})
+    a = answer(
+        llm,
+        settings,
+        "q",
+        _ctx(ContextItem("F1", "fact", "x")),
+        QType.PROFILE,
+        names={"G0035": ("Dragonfly", set())},
+        resolve_names=boom,
+    )
+    assert a.text == "G0035 (APT29) [F1]." and not a.name_fixes
