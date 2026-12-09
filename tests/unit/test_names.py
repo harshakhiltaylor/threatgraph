@@ -123,3 +123,26 @@ def test_annotate_row_ids_adds_names_once():
     assert "T1068 (Exploitation for Privilege Escalation)" in out
     assert "T1190 (Exploit Public-Facing Application)" in out
     assert "Remote Services (T1021)" in out and "T1021 (" not in out
+
+
+def test_bold_italic_and_combined_wrappers():
+    f = normalize_id_names
+    assert f("**G0035** (APT29/SUNBURST) x", NAMES)[0] == "**G0035** (Dragonfly) x"
+    assert f("__G0035__ (APT29) x", NAMES)[0] == "__G0035__ (Dragonfly) x"
+    assert f("*G0035* (APT29) x", NAMES)[0] == "*G0035* (Dragonfly) x"
+    assert f("_G0035_ (APT29) x", NAMES)[0] == "_G0035_ (Dragonfly) x"
+    assert f("**`G0035`** (APT29) x", NAMES)[0] == "**`G0035`** (Dragonfly) x"
+    assert f("Sofacy (**G0035**) x", NAMES)[0] == "Dragonfly (**G0035**) x"
+    assert f("Sofacy (*G0035*) x", NAMES)[0] == "Dragonfly (*G0035*) x"
+    assert f("Sofacy (**`G0035`**) x", NAMES)[0] == "Dragonfly (**`G0035`**) x"
+
+
+def test_emphasised_correct_names_and_no_fuzzy():
+    for src in [
+        "**G0035** (Dragonfly)",
+        "*G0035* (Energetic Bear)",
+        "Dragonfly (**G0035**)",
+    ]:
+        assert normalize_id_names(src, NAMES) == (src, [])
+    src = "**T1190** (Exploitation of Public-Facing App)"
+    assert normalize_id_names(src, NAMES) == (src, [])

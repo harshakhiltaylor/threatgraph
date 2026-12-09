@@ -29,13 +29,14 @@ _BY_NAME_Q = (
 _ID_ALT = "|".join(p.pattern for p in ID_PATTERNS.values())
 # Every ID pattern already carries its own alnum look-behind/ahead; a single case-insensitive group.
 _ID = rf"(?i:{_ID_ALT})"
+_EMPH = r"(?:\*\*|__|\*|_|)"  # markdown emphasis around an ID ("" = none)
 _WORD = r"[A-Z0-9][\w.\-/+]*"
 _CONN = r"(?:of|for|and|or|the|in|to|on|a|an|with|via)"
 _NAME_ID_RE = re.compile(
-    rf"(?P<name>{_WORD}(?:\s+(?:{_CONN}\s+)*{_WORD}){{0,5}})\s*\(\s*(?P<bt>`?)(?P<id>{_ID})(?P=bt)\s*\)"
+    rf"(?P<name>{_WORD}(?:\s+(?:{_CONN}\s+)*{_WORD}){{0,5}})\s*\(\s*(?P<w>{_EMPH})(?P<bt>`?)(?P<id>{_ID})(?P=bt)(?P=w)\s*\)"
 )
 _ID_NAME_RE = re.compile(
-    rf"(?<![A-Za-z0-9])(?P<bt>`?)(?P<id>{_ID})(?P=bt)(?P<gap>\s*)\((?P<name>[A-Z0-9][^()\[\]\n]{{0,59}})\)"
+    rf"(?<![A-Za-z0-9])(?P<w>{_EMPH})(?P<bt>`?)(?P<id>{_ID})(?P=bt)(?P=w)(?P<gap>\s*)\((?P<name>[A-Z0-9][^()\[\]\n]{{0,59}})\)"
 )
 _ANY_ID_RE = re.compile(_ID)
 _SEP_RE = re.compile(r"\s*(?:,|/|&|\band\b|\bor\b)\s*", re.IGNORECASE)
@@ -187,8 +188,8 @@ def normalize_id_names(text: str, names: NameMap) -> tuple[str, list[str]]:
             return m.group(0)
         canon = names[uid][0]
         fixes.append(f"{uid}: {lead!r} (is {other}) -> {canon!r}")
-        bt = m.group("bt")
-        return f"{bt}{m.group('id')}{bt}{m.group('gap')}({canon})"
+        w, bt = m.group("w"), m.group("bt")
+        return f"{w}{bt}{m.group('id')}{bt}{w}{m.group('gap')}({canon})"
 
     def name_id(m: re.Match[str]) -> str:
         uid = m.group("id").upper()
